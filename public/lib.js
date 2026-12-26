@@ -64,11 +64,25 @@ export function isActive(f) {
 /**
  * Whole-word match with an optional plural, so `engineer` finds "Engineers" and `go` finds "Go"
  * but not "Google" or "Chicago".
- * @param {string} haystack @param {string} term
+ * @param {string} haystack @param {string} term @param {boolean} [plural]
  */
-function hasWord(haystack, term) {
+function hasWord(haystack, term, plural = true) {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![a-z0-9])${escaped}(?:s|es)?(?![a-z0-9])`).test(haystack);
+  return new RegExp(`(?<![a-z0-9])${escaped}${plural ? '(?:s|es)?' : ''}(?![a-z0-9])`).test(haystack);
+}
+
+/** Short and long names of the same place. Dots in a typed term are dropped, and "u.s" also finds "U.S.". */
+const PLACE_ALIASES = [
+  ['us', 'usa', 'u.s', 'u.s.a', 'united states', 'united states of america'],
+  ['uk', 'u.k', 'united kingdom', 'great britain'],
+  ['uae', 'u.a.e', 'united arab emirates'],
+  ['eu', 'e.u', 'european union'],
+];
+
+/** @param {string} term */
+function placeForms(term) {
+  const bare = term.replace(/\./g, '');
+  return PLACE_ALIASES.find((forms) => forms.includes(bare));
 }
 
 /**
@@ -78,9 +92,16 @@ function hasWord(haystack, term) {
  */
 export function matches(item, f) {
   const { company, role } = parts(item);
-  const haystack = `${company}\n${role}`.toLowerCase();
-  if (f.exclude.some((t) => hasWord(haystack, t))) return false;
-  return f.include.length === 0 || f.include.some((t) => hasWord(haystack, t));
+  const text = `${company}\n${role}`;
+  const haystack = text.toLowerCase();
+  const hit = (/** @type {string} */ t) => {
+    const forms = placeForms(t);
+    if (!forms) return hasWord(haystack, t);
+    // No plural for a place: "us" would match "uses". And only a typed "us" matches the pronoun.
+    return forms.some((form) => (form === 'us' && t !== 'us' ? /(?<![A-Za-z0-9])US(?![A-Za-z0-9])/.test(text) : hasWord(haystack, form, false)));
+  };
+  if (f.exclude.some(hit)) return false;
+  return f.include.length === 0 || f.include.some(hit);
 }
 
 const SEEN_KEY = 'firsthour:seen';
