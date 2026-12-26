@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, saveSeen, saveTheme, sourceLabel, statusText } from '../public/lib.js';
+import { age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusText, VISIT_GAP_MS } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -120,6 +120,33 @@ describe('new since last visit', () => {
     const next = nextSeen(seen, ['old', 'new', 'below', 'hidden'], ['new', 'below'], ['new']);
     expect(next.ids.sort()).toEqual(['below', 'new', 'old']);
     expect(next.read.sort()).toEqual(['new', 'old']);
+  });
+
+  describe('coming back to an open tab', () => {
+    const before = { ids: new Set(['a']), read: new Set<string>(), at: ago(26 * 60 * 60 * 1000) };
+    const left = rememberSeen(nextSeen(before, ['a', 'b'], ['a', 'b'], ['a', 'b']), new Date(NOW));
+
+    it('keeps the marks after a short absence, as when a job was opened', () => {
+      const seen = resume(before, left, NOW + VISIT_GAP_MS - 1, ['a', 'b']);
+      expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true, true]);
+      expect(isRead(item('b', 0), seen)).toBe(false);
+    });
+
+    it('starts a new visit after a long one', () => {
+      const seen = resume(before, left, NOW + VISIT_GAP_MS, ['a', 'b']);
+      expect([isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true]);
+      expect(isRead(item('b', 0), seen)).toBe(true);
+    });
+
+    it('gives a first visit a baseline, with nothing dimmed', () => {
+      const seen = resume(null, left, NOW + 1, ['a', 'b', 'filtered-out']);
+      expect([isNew(item('b', 0), seen), isNew(item('filtered-out', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, false, true]);
+      expect(isRead(item('b', 0), seen)).toBe(false);
+    });
+
+    it('ends a visit after half an hour', () => {
+      expect(VISIT_GAP_MS).toBe(30 * 60_000);
+    });
   });
 
   it('round-trips through storage and survives a throwing setItem', () => {

@@ -120,6 +120,24 @@ export function nextSeen(seen, listed, shown, viewed) {
   return { ids: [...ids], read: [...read] };
 }
 
+/** Away longer than this, and coming back is a new visit. */
+export const VISIT_GAP_MS = 30 * 60 * 1000;
+
+/** The saved visit kept in memory, matching what saveSeen wrote. @param {{ ids: string[], read: string[] }} next @param {Date} at @returns {Seen} */
+export function rememberSeen(next, at) {
+  return { ids: new Set(next.ids), read: new Set(next.read), at: at.toISOString() };
+}
+
+/**
+ * The baseline on coming back to an open tab. Opening a job hides the page too, so a short absence keeps the marks;
+ * a first visit gets a baseline then: all that was listed, filtered out or not, with nothing dimmed.
+ * @param {Seen | null} seen @param {Seen} left @param {number} now @param {string[]} listed @returns {Seen}
+ */
+export function resume(seen, left, now, listed) {
+  if (now - Date.parse(left.at) >= VISIT_GAP_MS) return left;
+  return seen ?? { ids: new Set(listed), read: new Set(), at: left.at };
+}
+
 /** @param {Pick<Storage, 'setItem'> | undefined} storage @param {{ ids: string[], read: string[] }} next @param {Date} at */
 export function saveSeen(storage, next, at) {
   try {

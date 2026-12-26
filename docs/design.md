@@ -60,7 +60,9 @@ A row opens its posting in a new tab, so the list keeps its ticks, scroll and fi
 
 - A row is read once most of it has been on screen (IntersectionObserver, 60 %). Rows you never scrolled to keep full ink, though they lose the tick once they have been listed.
 - The count line opens with the same tick, as the key: "12 new since Thu, Oct 8, 11:45 AM". It counts arrivals only.
-- A first visit has no baseline: no ticks, nothing dimmed.
+- A first visit has no baseline: no ticks, nothing dimmed. Coming back to its tab gives it one, so arrivals get ticks.
+- A visit lasts through short absences, such as reading a job. After half an hour away, coming back is a new visit.
+- An open tab refreshes when you come back to it, and every five minutes while visible. Filter, scroll and focus stay.
 - A record from before reading was tracked loads as all read.
 - Screen readers get the word "new", which is visually hidden.
 - First hour is the only group header in signal color: it is the event the page is named for.
