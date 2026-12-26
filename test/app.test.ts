@@ -12,3 +12,12 @@ describe('row link', () => {
     expect(row).toContain("rel: 'noopener'");
   });
 });
+
+describe('refresh on return', () => {
+  it('refreshes a returning tab in the background and keeps an open tab current', () => {
+    expect(source).toMatch(/visibilityState === 'hidden'\) markSeen\(\);\s+else comeBack\(\);/);
+    expect(source).toContain('left = rememberSeen(next, at);');
+    expect(source).toMatch(/if \(left\) seen = resume\([^;]+;\s+void load\(true\);/);
+    expect(source).toMatch(/setInterval\(\(\) => \{\s+if \(document\.visibilityState === 'visible'\) void load\(true\);\s+\}, REFRESH_MS\)/);
+  });
+});

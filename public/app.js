@@ -1,5 +1,5 @@
 // @ts-check
-import { age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, saveSeen, saveTheme, sourceLabel, statusText } from './lib.js';
+import { age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusText } from './lib.js';
 
 /** @typedef {import('./lib.js').Posts} Posts */
 
@@ -13,6 +13,9 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2
 const dateTimeFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const time = (/** @type {string} */ iso) => timeFmt.format(new Date(iso));
 
+/** As long as /api/posts is cached: asking sooner returns the same list. */
+const REFRESH_MS = 5 * 60_000;
+
 function storage() {
   try {
     return window.localStorage;
@@ -21,11 +24,15 @@ function storage() {
   }
 }
 
-const seen = loadSeen(storage());
+/** @type {import('./lib.js').Seen | null} */
+let seen = loadSeen(storage());
+/** What was saved when the page was last hidden. @type {import('./lib.js').Seen | null} */
+let left = null;
 /** @type {Posts | null} */
 let posts = null;
 /** @type {string[]} */
 let shown = [];
+let loading = false;
 /** Ids whose row was on screen during this visit. @type {Set<string>} */
 const viewed = new Set();
 const onScreen = new IntersectionObserver(
@@ -75,19 +82,40 @@ function renderStatus(p) {
   );
 }
 
-function render() {
+/** The refreshed page, with the reader's row and keyboard focus where they were. @param {boolean} [changed] whether the status has something else to say */
+function render(changed = false) {
+  if (!posts) return;
+  const { scrollX, scrollY } = window;
+  const rows = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.row')]);
+  const anchor = scrollY > 0 ? rows().find((node) => node.getBoundingClientRect().bottom > 0) : undefined;
+  const top = anchor?.getBoundingClientRect().top ?? 0;
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement ? active.dataset.id : undefined;
+  const button = active instanceof HTMLButtonElement && list.contains(active);
+  // #status is a live region: rebuilt only when it changes.
+  if (changed) renderStatus(posts);
+  renderList();
+  if (focused) rows().find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
+  else if (button) list.querySelector('button')?.focus({ preventScroll: true });
+  const kept = anchor && rows().find((node) => node.dataset.id === anchor.dataset.id);
+  if (kept) window.scrollBy(0, kept.getBoundingClientRect().top - top);
+  else window.scrollTo(scrollX, scrollY);
+}
+
+function renderList() {
   if (!posts) return;
   const now = Date.now();
   const filter = parseFilter(input.value);
   const visible = posts.items.filter((item) => matches(item, filter));
   shown = visible.map((item) => item.id);
-  renderStatus(posts);
 
   const fresh = visible.filter((item) => isNew(item, seen)).length;
-  count.replaceChildren(
+  const line = el('p', {}, [
     ...(isActive(filter) ? [el('span', { text: `${visible.length} of ${posts.items.length}` })] : []),
     ...(seen && fresh > 0 ? [el('span', { class: 'new-count', text: `${fresh} new since ${dateTimeFmt.format(new Date(seen.at))}` })] : []),
-  );
+  ]);
+  // A live region, like #status: left alone when it would say the same.
+  if (count.textContent !== line.textContent) count.replaceChildren(...line.childNodes);
 
   if (allDown(posts)) {
     list.replaceChildren(el('p', { class: 'empty', text: 'Every source is unavailable right now.' }), retryButton());
@@ -144,22 +172,38 @@ function nextThreadLine(p) {
   return el('p', { class: 'next', text: `Next Who is hiring thread expected ${dateTimeFmt.format(new Date(p.next_thread))}.` });
 }
 
-async function load() {
-  list.setAttribute('aria-busy', 'true');
-  list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
+/** @param {boolean} [background] */
+async function load(background = false) {
+  if (loading) return;
+  loading = true;
+  if (!background) {
+    list.setAttribute('aria-busy', 'true');
+    list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
+  }
   try {
     const response = await fetch('/api/posts', { headers: { accept: 'application/json' } });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(`HTTP ${response.status}`);
-    posts = /** @type {Posts} */ (await response.json());
-    render();
+    const body = /** @type {Posts} */ (await response.json());
+    // Not seen yet: the refresh on coming back shows it.
+    if (background && document.visibilityState === 'hidden') return;
+    // Every source down and no last good copy: keep the list the reader has, and say so.
+    const next = background && posts?.items.length && allDown(body) ? { ...posts, stale: true, sources: body.sources } : body;
+    const changed = JSON.stringify([next.generated, next.stale, next.sources]) !== JSON.stringify([posts?.generated, posts?.stale, posts?.sources]);
+    posts = next;
+    render(changed);
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
-    posts = null;
-    status.replaceChildren();
-    notice.replaceChildren();
-    count.textContent = '';
-    list.replaceChildren(el('p', { class: 'empty', text: 'Could not reach firsthour.' }), retryButton());
+    if (background && posts) {
+      render();
+    } else {
+      posts = null;
+      status.replaceChildren();
+      notice.replaceChildren();
+      count.textContent = '';
+      list.replaceChildren(el('p', { class: 'empty', text: 'Could not reach firsthour.' }), retryButton());
+    }
   } finally {
+    loading = false;
     list.removeAttribute('aria-busy');
   }
 }
@@ -169,11 +213,20 @@ function onFilter() {
   if (input.value.trim()) url.searchParams.set('q', input.value);
   else url.searchParams.delete('q');
   history.replaceState(null, '', url);
-  render();
+  renderList();
 }
 
 function markSeen() {
-  if (posts) saveSeen(storage(), nextSeen(seen, posts.items.map((item) => item.id), shown, viewed), new Date());
+  if (!posts) return;
+  const at = new Date();
+  const next = nextSeen(seen, posts.items.map((item) => item.id), shown, viewed);
+  saveSeen(storage(), next, at);
+  left = rememberSeen(next, at);
+}
+
+function comeBack() {
+  if (left) seen = resume(seen, left, Date.now(), posts?.items.map((item) => item.id) ?? []);
+  void load(true);
 }
 
 const themeButtons = /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-theme-choice]'));
@@ -199,6 +252,13 @@ input.value = new URL(location.href).searchParams.get('q') ?? '';
 input.addEventListener('input', onFilter);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') markSeen();
+  else comeBack();
 });
 window.addEventListener('pagehide', markSeen);
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) comeBack();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible') void load(true);
+}, REFRESH_MS);
 void load();
