@@ -29,6 +29,14 @@ describe('nextThread', () => {
     expect(nextThread(new Date('2026-10-01T14:58:00Z'), '2026-10-01T14:55:00Z').toISOString()).toBe('2026-11-02T16:00:00.000Z');
   });
 
+  it.each(['2027-01-04T16:00:00Z', '2027-01-05T20:00:00Z'])('stays on this month at %s while its thread is not out', (now) => {
+    expect(nextThread(new Date(now), '2026-12-01T16:01:40Z').toISOString()).toBe('2027-01-04T16:00:00.000Z');
+  });
+
+  it('goes by the clock when the latest thread is unknown', () => {
+    expect(nextThread(new Date('2027-01-04T16:00:00Z')).toISOString()).toBe('2027-02-01T16:00:00.000Z');
+  });
+
   it('rolls over the year and skips Jan 1', () => {
     expect(nextThread(new Date('2026-12-15T00:00:00Z'), '2026-12-01T16:00:00Z').toISOString()).toBe('2027-01-04T16:00:00.000Z');
   });

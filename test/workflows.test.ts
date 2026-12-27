@@ -2,10 +2,20 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { threadTime } from '../src/next-thread.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const workflow = (name: string) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8');
 const group = (text: string) => /^concurrency:\n {2}group: (\S+)\n {2}cancel-in-progress: (\S+)$/m.exec(text)?.slice(1);
+
+describe('snapshots', () => {
+  it('run hourly from the 1st through the latest day a thread can land', () => {
+    const last = Number(/cron: '\d+ \* 1-(\d+) \* \*'/.exec(workflow('snapshots.yml'))?.[1]);
+    const latest = Math.max(...Array.from({ length: 28 * 12 }, (_, m) => threadTime(2027 + Math.floor(m / 12), m % 12).getUTCDate()));
+    expect(latest).toBe(4);
+    expect(last).toBeGreaterThan(latest);
+  });
+});
 
 describe('snapshot chain', () => {
   const chain = workflow('chain.yml');
