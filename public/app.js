@@ -33,6 +33,8 @@ let posts = null;
 /** @type {string[]} */
 let shown = [];
 let loading = false;
+/** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
+let quiet = false;
 /** Ids whose row was on screen during this visit. @type {Set<string>} */
 const viewed = new Set();
 const onScreen = new IntersectionObserver(
@@ -174,26 +176,28 @@ function nextThreadLine(p) {
 
 /** @param {boolean} [background] */
 async function load(background = false) {
-  if (loading) return;
-  loading = true;
   if (!background) {
+    quiet = false;
     list.setAttribute('aria-busy', 'true');
     list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
   }
+  if (loading) return;
+  loading = true;
+  quiet = background;
   try {
-    const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+    const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout?.(15_000) });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(`HTTP ${response.status}`);
     const body = /** @type {Posts} */ (await response.json());
     // Not seen yet: the refresh on coming back shows it.
-    if (background && document.visibilityState === 'hidden') return;
+    if (quiet && document.visibilityState === 'hidden') return;
     // Every source down and no last good copy: keep the list the reader has, and say so.
-    const next = background && posts?.items.length && allDown(body) ? { ...posts, stale: true, sources: body.sources } : body;
+    const next = quiet && posts?.items.length && allDown(body) ? { ...posts, stale: true, sources: body.sources } : body;
     const changed = JSON.stringify([next.generated, next.stale, next.sources]) !== JSON.stringify([posts?.generated, posts?.stale, posts?.sources]);
     posts = next;
     render(changed);
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
-    if (background) {
+    if (quiet) {
       render();
     } else {
       posts = null;

@@ -22,11 +22,16 @@ describe('refresh on return', () => {
   });
 
   it('ends a request that never answers, so the next refresh can run', () => {
-    expect(source).toMatch(/fetch\('\/api\/posts', \{[^}]+\}, signal: AbortSignal\.timeout\(\d+_000\) \}\)/);
+    expect(source).toMatch(/fetch\('\/api\/posts', \{[^}]+\}, signal: AbortSignal\.timeout\?\.\(15_000\) \}\)/);
     expect(source).toMatch(/finally \{\s+loading = false;/);
   });
 
   it('keeps what is on the page when a background refresh fails', () => {
-    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(background\) \{\s+render\(\);/);
+    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(quiet\) \{\s+render\(\);/);
+  });
+
+  it('answers Retry while a background refresh is still running', () => {
+    expect(source).toMatch(/if \(!background\) \{\s+quiet = false;[\s\S]+?\}\s+if \(loading\) return;\s+loading = true;\s+quiet = background;/);
+    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(quiet\) \{/);
   });
 });
