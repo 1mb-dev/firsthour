@@ -55,25 +55,20 @@ describe('discovery', () => {
     expect(extractBoards(html)).toEqual([{ platform: 'ashby', slug: 'averyveryverylongcompanynamehere' }]);
   });
 
-  it('names the company from the newest posting and dedupes boards', () => {
-    const comments = [
-      { id: '2', created_at: '2026-10-02T00:00:00Z', html: 'Acme AI | Backend | REMOTE<p>https://jobs.ashbyhq.com/acme' },
-      { id: '1', created_at: '2026-09-02T00:00:00Z', html: 'Acme Labs | Backend | REMOTE<p>https://jobs.ashbyhq.com/acme' },
-    ];
-    expect(discover(comments)).toEqual([{ platform: 'ashby', slug: 'acme', company: 'Acme AI' }]);
-  });
-
   it.each([
-    ['Acme', 'acme'],
-    ['ACME, Inc.', 'acme'],
-    ['Acme (YC S20)', 'acme'],
-    ['Acme.com', 'acme'],
-    ['Acme Health', 'acmehealthcorporation'],
-    ['Acme Labs', 'acme-labs'],
-    ['Acme', 'acme-health'],
-    ['Ácme', 'acme'],
-  ])('shows the name %s for the address %s', (name, slug) => {
-    expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company: name }]);
+    ['Acme', 'acme', 'Acme'],
+    ['Acme, Inc.', 'acmeinc', 'Acme, Inc'],
+    ['Acme Health', 'acmehealthcorporation', 'Acme Health'],
+    ['Acme', 'acme-health', 'Acme'],
+    ['Ácme', 'acme', 'Ácme'],
+    ['ACME, Inc.', 'acme', 'ACME'],
+    ['Acme (YC S20)', 'acme', 'Acme'],
+    ['Acme.com', 'acme', 'Acme'],
+    ['The Acme Co', 'the-acme', 'The Acme'],
+    ['Acme Remote', 'acme', 'Acme'],
+    ['🚀 Acme', 'acme', 'Acme'],
+  ])('for the name %s and the address %s shows %s', (name, slug, company) => {
+    expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company }]);
   });
 
   it.each([
@@ -88,9 +83,9 @@ describe('discovery', () => {
     expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company: slug }]);
   });
 
-  it('names the company from the newest posting whose name fits', () => {
-    const comments = [posting(1, 'Acme Labs', ['acme']), posting(2, 'Acme AI', ['acme']), posting(3, 'Globex', ['acme'])];
-    expect(discover(comments).map((b) => b.company)).toEqual(['Acme AI']);
+  it('names the company from the newest posting whose name fits, and dedupes boards', () => {
+    const comments = [posting(1, 'Acme', ['acme']), posting(2, 'ACME', ['acme']), posting(3, 'Globex', ['acme'])];
+    expect(discover(comments).map((b) => b.company)).toEqual(['ACME']);
     expect(discover([posting(1, 'Globex', ['acme']), posting(2, 'Acme', ['acme'])]).map((b) => b.company)).toEqual(['Acme']);
   });
 
@@ -101,6 +96,12 @@ describe('discovery', () => {
   it('takes a few boards from one posting', () => {
     const found = discover([posting(1, 'Acme', Array.from({ length: 500 }, (_, i) => `s${i}`))]);
     expect(found).toHaveLength(BOARDS_PER_POSTING);
+  });
+
+  it('counts a link and its label once', () => {
+    const link = (s: string) => `<a href="https://jobs.lever.co/${s}">https://jobs.lever.co/${s}</a>`;
+    const html = `Acme | Engineer | REMOTE<p>${['a', 'b', 'c'].map(link).join(' ')}`;
+    expect(discover([{ id: '1', created_at: '2026-10-02T00:00:00Z', html }]).map((b) => b.slug)).toEqual(['a', 'b', 'c']);
   });
 
   it('keeps the earliest boards when a run finds more than it takes', () => {
@@ -183,7 +184,9 @@ describe('ATS parsers', () => {
       ],
     };
     const posts = parseBoard(board('greenhouse'), json);
-    expect(posts.map((p) => p.remote)).toEqual([undefined, undefined]);
+    expect(posts.map((p) => p.remote)).toEqual([true, false]);
+    const named = parseBoard({ platform: 'greenhouse', slug: 'remote-people', company: 'remote-people' }, json);
+    expect(named.map((p) => p.remote)).toEqual([true, false]);
     expect(posts[0]?.title).toBe(`${board('greenhouse').company} | Senior Backend Engineer | Remote-US`);
     expect(posts.map((p) => p.id)).toEqual([`boards:greenhouse:${board('greenhouse').slug}:1`, `boards:greenhouse:${board('greenhouse').slug}:2`]);
   });
@@ -270,6 +273,14 @@ describe('snapshot', () => {
     expect(run.snapshot).toMatchObject({ boards_total: 90, boards_ok: 30 });
   });
 
+  it('is not writable when most boards that exist fail', async () => {
+    const run = await buildSnapshot(leverBoards(30), async (b) => {
+      if (b.slug !== 's0') throw new SourceError('503');
+      return [];
+    }, NOW);
+    expect(run.writable).toBe(false);
+  });
+
   it('is not writable when no board answers', async () => {
     expect((await buildSnapshot(leverBoards(3), async () => { throw new SourceError('404'); }, NOW)).writable).toBe(false);
   });
@@ -281,6 +292,12 @@ describe('snapshot', () => {
     expect(from(busy!)).toHaveLength(ROWS_PER_BOARD);
     expect(from(busy!)[0]?.posted_at).toBe(minutesAgo(1));
     expect(from(quiet!)).toHaveLength(1);
+  });
+
+  it('lists every board before any board fills up', async () => {
+    const run = await buildSnapshot([...leverBoards(30), ...leverBoards(6, 'busy')], async (b) => (b.slug.startsWith('busy') ? leverJobs(100, 1) : leverJobs(2, 2880)), NOW);
+    expect(run.snapshot.items).toHaveLength(ROWS_MAX);
+    expect(run.snapshot.items.filter((i) => !i.id.includes(':busy'))).toHaveLength(60);
   });
 
   it('leaves room for the other sources, newest rows first', async () => {

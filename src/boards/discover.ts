@@ -20,7 +20,7 @@ const PATTERNS: readonly [Platform, RegExp][] = [
 const SLUG = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const RESERVED = new Set(['embed']);
 const COMPANY_MAX = 60;
-/** Limits on one run. Live on 2026-12-27: at most 1 board in a posting, 65 in all. */
+/** Limits on one run. */
 export const BOARDS_PER_POSTING = 3;
 export const BOARDS_MAX = 150;
 
@@ -47,16 +47,28 @@ function companyOf(line: string): string {
   return Array.from(name).slice(0, COMPANY_MAX).join('').trim();
 }
 
-/** Letters of any script count as part of a word, so a name cannot fit on its Latin words alone. */
-function wordsOf(text: string): string[] {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Letters of any script count as part of a word. */
+const WORD = /[\p{L}\p{N}\p{M}]+/gu;
+
+function plain(text: string): string {
+  return text.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
-/** The address starts with the whole name (`Acme` on `acme-health`), or the name's first words spell it (`Acme Labs` on `acme`). */
-function nameFits(company: string, slug: string): boolean {
-  const words = wordsOf(company);
-  const address = wordsOf(slug).join('');
-  return words.length > 0 && (address.startsWith(words.join('')) || words.some((_, i) => words.slice(0, i + 1).join('') === address));
+/**
+ * The part of a posting's name that fits its board address: the first words that spell the address
+ * (`Acme` of `Acme Labs` on `acme`), else all of its words when the address starts with them (`Acme` on
+ * `acme-health`). Null when neither fits.
+ */
+function fittingName(company: string, slug: string): string | null {
+  const address = plain(slug);
+  const words = [...company.matchAll(WORD)];
+  let spelled = '';
+  for (const [i, { 0: word, index }] of words.entries()) {
+    spelled += plain(word);
+    const fits = spelled === address || (i === words.length - 1 && address.startsWith(spelled));
+    if (spelled && fits) return company.slice(words[0]!.index, index + word.length);
+  }
+  return null;
 }
 
 /**
@@ -76,7 +88,7 @@ export function discover(comments: readonly Comment[]): Board[] {
     for (const [key, { platform, slug }] of [...linked].slice(0, BOARDS_PER_POSTING)) {
       const known = boards.get(key);
       if (!known && boards.size >= BOARDS_MAX) continue;
-      boards.set(key, { platform, slug, company: nameFits(company, slug) ? company : (known?.company ?? slug) });
+      boards.set(key, { platform, slug, company: fittingName(company, slug) ?? known?.company ?? slug });
     }
   }
   return [...boards.values()];

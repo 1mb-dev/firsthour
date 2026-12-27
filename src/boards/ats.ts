@@ -1,4 +1,5 @@
 import { isRecord, str } from '../http.ts';
+import { textRemote } from '../select.ts';
 import { SourceError, type Candidate } from '../types.ts';
 import type { Board, Platform } from './discover.ts';
 
@@ -70,8 +71,8 @@ function greenhouseJobs(json: unknown): Job[] {
     const posted = str(j.first_published);
     if (!id || !title || !validTime(posted)) continue;
     const location = isRecord(j.location) ? (str(j.location.name) ?? '') : '';
-    // No structured remote field: the text gate reads the location inside the title.
-    jobs.push({ id, title, location, posted_at: posted, remote: undefined, body: '' });
+    // No structured remote field: the job's own title and location decide.
+    jobs.push({ id, title, location, posted_at: posted, remote: textRemote(`${title} | ${location}`), body: '' });
   }
   return jobs;
 }

@@ -5,7 +5,7 @@ import { parseBoard } from './ats.ts';
 import type { Board } from './discover.ts';
 
 export const SNAPSHOT_KEY = 'boards:latest';
-/** Limits on one run, under select's CAP. Live on 2026-12-27: at most 12 rows from a board, 37 in all. */
+/** Limits on one run, under select's CAP. */
 export const ROWS_PER_BOARD = 25;
 export const ROWS_MAX = 150;
 
@@ -60,8 +60,10 @@ export async function buildSnapshot(
   });
   const boardsOk = boards.length - failures.length;
   const existing = boards.length - failures.filter((f) => f.error === '404').length;
+  // One row from every board, then a second from each, until full.
+  const items = Array.from({ length: ROWS_PER_BOARD }, (_, i) => perBoard.flatMap((rows) => rows[i] ?? [])).flat().slice(0, ROWS_MAX);
   // Sorted, not selected again: titles are cut by now, and a second pass through the gates would drop rows.
-  const items = perBoard.flat().sort((a, b) => Date.parse(b.posted_at) - Date.parse(a.posted_at)).slice(0, ROWS_MAX);
+  items.sort((a, b) => Date.parse(b.posted_at) - Date.parse(a.posted_at));
   return {
     snapshot: {
       generated: now.toISOString(),

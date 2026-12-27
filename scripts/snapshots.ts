@@ -11,6 +11,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { USER_AGENT } from '../src/app.ts';
+import type { Board } from '../src/boards/discover.ts';
 import { runBoards, runThreads } from '../src/job.ts';
 
 const out = process.argv[2];
@@ -42,6 +43,11 @@ const { snapshot, failures, writable } = await runBoards(boards, options);
 const boardsLine = `boards  ok ${snapshot.boards_ok}/${snapshot.boards_total}  items ${snapshot.items.length}`;
 console.log(writable ? `${boardsLine}  ${await save('boards.json', snapshot)}` : `${boardsLine}  WITHHELD: too few boards answered`);
 for (const { board, error } of failures) console.log(`  failed ${board.platform}:${board.slug} ${error}`);
+
+for (const platform of new Set(boards.map((b) => b.platform))) {
+  const of = <T>(list: readonly T[], board: (item: T) => Board) => list.filter((item) => board(item).platform === platform).length;
+  if (of(failures, (f) => f.board) === of(boards, (b) => b)) console.log(`::warning::no ${platform} board answered`);
+}
 
 console.log(`run ${((performance.now() - started) / 1000).toFixed(1)}s`);
 if (!writable || !baseline) process.exit(1);
