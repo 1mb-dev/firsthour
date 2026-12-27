@@ -55,13 +55,15 @@ A row opens its posting in a new tab, so the list keeps its ticks, scroll and fi
 | Row | Means |
 |---|---|
 | signal tick, signal age | **new**: arrived since your last visit (it was not listed then) |
-| full ink | not read yet: never on screen in an earlier visit |
+| full ink | not read yet: never on screen in an earlier visit, or before a reload |
 | `--ink-2` | read |
 
 - A row is read once most of it has been on screen (IntersectionObserver, 60 %). Rows you never scrolled to keep full ink, though they lose the tick once they have been listed.
 - The count line opens with the same tick, as the key: "12 new since Thu, Oct 8, 11:45 AM". It counts arrivals only.
 - A first visit has no baseline: no ticks, nothing dimmed. Coming back to its tab gives it one, so arrivals get ticks.
-- A visit lasts through short absences, such as reading a job. After half an hour away, coming back is a new visit.
+- A visit lasts through short absences and reloads. After half an hour away, coming back is a new visit.
+- A first visit counts everything it listed, filtered out or not: none of it is new later. After that, a row hidden by the filter stays unseen.
+- Rows that a failed source took off the list keep their marks for when it returns.
 - An open tab refreshes when you come back to it, and every five minutes while visible. Filter, scroll and focus stay.
 - A record from before reading was tracked loads as all read.
 - Screen readers get the word "new", which is visually hidden.

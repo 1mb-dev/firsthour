@@ -107,38 +107,44 @@ export function matches(item, f) {
 const SEEN_KEY = 'firsthour:seen';
 
 /**
- * Null on first visit, unreadable storage, or a corrupt record: then nothing is marked new.
- * @param {Pick<Storage, 'getItem'> | undefined} storage @returns {Seen | null}
+ * Null on first visit, unreadable storage, or a corrupt record: then nothing is marked new. A reload soon after is the
+ * same visit, so its ticks still count from where that visit started.
+ * @param {Pick<Storage, 'getItem'> | undefined} storage @param {number} [now] @returns {Seen | null}
  */
-export function loadSeen(storage) {
+export function loadSeen(storage, now = Date.now()) {
   try {
     const raw = storage?.getItem(SEEN_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed?.ids) || typeof parsed.at !== 'string') return null;
+    const dated = (/** @type {unknown} */ at) => typeof at === 'string' && Number.isFinite(Date.parse(at));
+    if (!Array.isArray(parsed?.ids) || !dated(parsed.at)) return null;
     const strings = (/** @type {unknown[]} */ list) => new Set(/** @type {string[]} */ (list.filter((id) => typeof id === 'string')));
     const ids = strings(parsed.ids);
     // A record from before `read` existed: count everything it listed as read, so nothing jumps back to full ink.
-    return { ids, read: Array.isArray(parsed.read) ? strings(parsed.read) : new Set(ids), at: parsed.at };
+    const read = Array.isArray(parsed.read) ? strings(parsed.read) : new Set(ids);
+    const { base } = parsed;
+    if (now - Date.parse(parsed.at) < VISIT_GAP_MS && Array.isArray(base?.ids) && dated(base.at)) return { ids: strings(base.ids), read, at: base.at };
+    return { ids, read, at: parsed.at };
   } catch {
     return null;
   }
 }
 
+/** More than a week of rows. Listed ones come first, so only ids long gone are dropped. */
+const REMEMBERED = 1000;
+
 /**
- * The record after this visit, pruned to what is still listed. `ids` (arrival): what was listed before plus what the
- * filter showed now, so filtered-out items still arrive as new later. `read`: what was read before plus what was on
- * screen now, so rows never scrolled to keep full ink.
- * @param {Seen | null} seen @param {string[]} listed @param {string[]} shown @param {Iterable<string>} viewed
+ * The record after this visit. `ids` (arrival): what was listed before plus what this visit showed, so filtered-out
+ * items still arrive as new later. `read`: what was read before plus what was on screen now, so rows never scrolled to
+ * keep full ink. Rows no longer listed stay in both: a source that was down brings them back.
+ * @param {Seen | null} seen @param {string[]} listed newest first @param {Iterable<string>} shown @param {Iterable<string>} viewed
  */
 export function nextSeen(seen, listed, shown, viewed) {
-  const ids = new Set(shown);
-  const read = new Set(viewed);
-  for (const id of listed) {
-    if (seen?.ids.has(id)) ids.add(id);
-    if (seen?.read.has(id)) read.add(id);
-  }
-  return { ids: [...ids], read: [...read] };
+  const keep = (/** @type {Iterable<string>} */ now, /** @type {Iterable<string>} */ before) => {
+    const known = new Set([...now, ...before]);
+    return [...new Set([...listed.filter((id) => known.has(id)), ...known])].slice(0, REMEMBERED);
+  };
+  return { ids: keep(shown, seen?.ids ?? []), read: keep(viewed, seen?.read ?? []) };
 }
 
 /** Away longer than this, and coming back is a new visit. */
@@ -151,18 +157,21 @@ export function rememberSeen(next, at) {
 
 /**
  * The baseline on coming back to an open tab. Opening a job hides the page too, so a short absence keeps the marks;
- * a first visit gets a baseline then: all that was listed, filtered out or not, with nothing dimmed.
- * @param {Seen | null} seen @param {Seen} left @param {number} now @param {string[]} listed @returns {Seen}
+ * a first visit gets a baseline then: all it listed, with nothing dimmed.
+ * @param {Seen | null} seen @param {Seen} left @param {number} now @returns {Seen}
  */
-export function resume(seen, left, now, listed) {
+export function resume(seen, left, now) {
   if (now - Date.parse(left.at) >= VISIT_GAP_MS) return left;
-  return seen ?? { ids: new Set(listed), read: new Set(), at: left.at };
+  return seen ?? { ids: left.ids, read: new Set(), at: left.at };
 }
 
-/** @param {Pick<Storage, 'setItem'> | undefined} storage @param {{ ids: string[], read: string[] }} next @param {Date} at */
-export function saveSeen(storage, next, at) {
+/**
+ * `seen`, where this visit's ticks count from, goes along as `base` for a reload.
+ * @param {Pick<Storage, 'setItem'> | undefined} storage @param {{ ids: string[], read: string[] }} next @param {Date} at @param {Seen | null} seen
+ */
+export function saveSeen(storage, next, at, seen) {
   try {
-    storage?.setItem(SEEN_KEY, JSON.stringify({ ...next, at: at.toISOString() }));
+    storage?.setItem(SEEN_KEY, JSON.stringify({ ...next, at: at.toISOString(), ...(seen && { base: { ids: [...seen.ids], at: seen.at } }) }));
   } catch {
     // Private mode or full storage: markers just won't carry over.
   }
@@ -195,7 +204,7 @@ export function isNew(item, seen) {
   return seen !== null && !seen.ids.has(item.id);
 }
 
-/** On screen during an earlier visit. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
+/** On screen during an earlier visit, or before a reload. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
 export function isRead(item, seen) {
   return seen !== null && seen.read.has(item.id);
 }

@@ -31,8 +31,12 @@ let seen = loadSeen(storage());
 let left = null;
 /** @type {Posts | null} */
 let posts = null;
-/** @type {string[]} */
+/** Ids in the list now, after the filter. @type {string[]} */
 let shown = [];
+/** Ids listed at any time during this visit. @type {Set<string>} */
+const everShown = new Set();
+/** Set while the filter is being typed. @type {ReturnType<typeof setTimeout> | undefined} */
+let settled;
 let loading = false;
 /** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
 let quiet = false;
@@ -194,6 +198,7 @@ async function load(background = false) {
     const body = /** @type {Posts} */ (await response.json());
     const next = accept(posts, body, quiet, document.visibilityState === 'hidden');
     if (!next) return;
+    if (!settled) remember();
     posts = next;
     failed = false;
     render();
@@ -219,23 +224,39 @@ async function load(background = false) {
 }
 
 function onFilter() {
+  // The list as it stood before the first key.
+  if (!settled) remember();
   const url = new URL(location.href);
   if (input.value.trim()) url.searchParams.set('q', input.value);
   else url.searchParams.delete('q');
   history.replaceState(null, '', url);
   renderList();
+  // Not on each key: a filter emptied to type another shows every row for a moment.
+  clearTimeout(settled);
+  settled = setTimeout(() => {
+    settled = undefined;
+    remember();
+  }, 1000);
+}
+
+/** A first visit counts what its filter hid, too: none of it is new later. */
+function remember() {
+  for (const id of seen ? shown : posts?.items.map((item) => item.id) ?? []) everShown.add(id);
 }
 
 function markSeen() {
   if (!posts) return;
+  remember();
+  // Nothing was listed, as in an outage: still a first visit next time.
+  if (!seen && everShown.size === 0) return;
   const at = new Date();
-  const next = nextSeen(seen, posts.items.map((item) => item.id), shown, viewed);
-  saveSeen(storage(), next, at);
+  const next = nextSeen(seen, posts.items.map((item) => item.id), everShown, [...viewed].filter((id) => everShown.has(id)));
+  saveSeen(storage(), next, at, seen);
   left = rememberSeen(next, at);
 }
 
 function comeBack() {
-  if (left) seen = resume(seen, left, Date.now(), posts?.items.map((item) => item.id) ?? []);
+  if (left) seen = resume(seen, left, Date.now());
   void load(true);
 }
 
@@ -264,7 +285,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') markSeen();
   else comeBack();
 });
-window.addEventListener('pagehide', markSeen);
+window.addEventListener('pagehide', () => {
+  // A hidden tab was recorded when it was hidden. Closing it, maybe days later, is not a visit.
+  if (document.visibilityState !== 'hidden') markSeen();
+});
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) comeBack();
 });
