@@ -67,6 +67,7 @@ export function select(candidates: readonly Candidate[], now: Date): Item[] {
     // Last: the only gate that reads the body, which hn converts on first read.
     if (!c.pregated && isDenied(c)) return;
     seen.add(c.id);
+    const title = truncate(c.title, TITLE_MAX);
     kept.push({
       ts,
       order,
@@ -74,7 +75,8 @@ export function select(candidates: readonly Candidate[], now: Date): Item[] {
         id: c.id,
         source: c.source,
         where: c.where,
-        title: truncate(c.title, TITLE_MAX),
+        title,
+        ...(c.place && title.endsWith(` | ${c.place}`) && { place: c.place }),
         posted_at: new Date(ts).toISOString(),
         url: c.url,
       },

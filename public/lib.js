@@ -2,7 +2,7 @@
 // Pure page logic. No DOM here, so vitest can test it directly.
 
 /**
- * @typedef {{ id: string, source: 'hn' | 'yc' | 'boards', where: string, title: string, posted_at: string, url: string }} Item
+ * @typedef {{ id: string, source: 'hn' | 'yc' | 'boards', where: string, title: string, place?: string, posted_at: string, url: string }} Item
  * @typedef {{ id: string, ok: boolean, fetched_at: string, error: string | null, count: number }} Status
  * @typedef {{ generated: string, stale: boolean, sources: Status[], next_thread: string, items: Item[] }} Posts
  * @typedef {{ include: string[], require: string[], exclude: string[] }} Filter any of include, all of require, none of exclude
@@ -29,8 +29,28 @@ const GROUPS = [
   { label: 'This week', max: Infinity },
 ];
 
+/** The item as its role alone, for a row that lists the places itself. @param {Item} item @returns {Item} */
+export function withoutPlace(item) {
+  return item.place ? { ...item, title: item.title.slice(0, -` | ${item.place}`.length) } : item;
+}
+
 /**
- * Items keep their order (newest first); empty groups are left out.
+ * One row per role: a board's jobs that differ only in place share one, where the newest is.
+ * @param {Item[]} items @returns {Item[][]}
+ */
+function toRows(items) {
+  /** @type {Map<string, Item[]>} */
+  const rows = new Map();
+  for (const item of items) {
+    // The id without its job number names the board.
+    const key = item.place ? `${item.id.slice(0, item.id.lastIndexOf(':'))}\n${withoutPlace(item).title}` : item.id;
+    rows.set(key, [...(rows.get(key) ?? []), item]);
+  }
+  return [...rows.values()];
+}
+
+/**
+ * Rows by age, newest first; empty groups are left out.
  * @param {Item[]} items @param {number} now
  */
 export function group(items, now) {
@@ -41,7 +61,7 @@ export function group(items, now) {
     const i = GROUPS.findIndex((g) => ms < g.max);
     groups[i]?.items.push(item);
   }
-  return groups.filter((g) => g.items.length > 0);
+  return groups.filter((g) => g.items.length > 0).map((g) => ({ label: g.label, rows: toRows(g.items) }));
 }
 
 /** @param {string} q @returns {Filter} */

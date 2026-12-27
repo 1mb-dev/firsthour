@@ -8,6 +8,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
 - The filter treats US and United States, UK and United Kingdom, EU and European Union, and UAE and United Arab Emirates as the same
+- A board's role in several places is one row, with a link for each
 - The filter takes `+term` for words a row must have, and a space is enough before `+` or `-`
 - An open tab refreshes when you come back to it, and every five minutes while visible
 

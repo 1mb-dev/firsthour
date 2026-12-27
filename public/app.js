@@ -1,5 +1,5 @@
 // @ts-check
-import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems } from './lib.js';
+import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, withoutPlace } from './lib.js';
 
 /** @typedef {import('./lib.js').Posts} Posts */
 
@@ -47,14 +47,18 @@ const viewed = new Set();
 const onScreen = new IntersectionObserver(
   (entries) => {
     for (const entry of entries) {
-      const id = entry.target instanceof HTMLElement ? entry.target.dataset.id : undefined;
-      if (!entry.isIntersecting || !id) continue;
-      viewed.add(id);
+      if (!entry.isIntersecting) continue;
+      for (const link of links(entry.target)) viewed.add(link.dataset.id ?? '');
       onScreen.unobserve(entry.target);
     }
   },
   { threshold: 0.6 },
 );
+
+/** The job links in a row, or in the whole list. A row for one job is itself the link. @param {Element} root */
+function links(root) {
+  return /** @type {HTMLElement[]} */ ([...(root.matches('[data-id]') ? [root] : []), ...root.querySelectorAll('[data-id]')]);
+}
 
 /**
  * @param {string} tag
@@ -97,17 +101,16 @@ function renderStatus(p) {
 function render() {
   if (!posts) return;
   const { scrollX, scrollY } = window;
-  const rows = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.row')]);
-  const anchor = scrollY > 0 ? rows().find((node) => node.getBoundingClientRect().bottom > 0) : undefined;
+  const anchor = scrollY > 0 ? links(list).find((node) => node.getBoundingClientRect().bottom > 0) : undefined;
   const top = anchor?.getBoundingClientRect().top ?? 0;
   const active = document.activeElement;
   const focused = active instanceof HTMLElement ? active.dataset.id : undefined;
   const button = active instanceof HTMLButtonElement && list.contains(active);
   renderStatus(posts);
   renderList();
-  if (focused) rows().find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
+  if (focused) links(list).find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
   else if (button) list.querySelector('button')?.focus({ preventScroll: true });
-  const kept = anchor && rows().find((node) => node.dataset.id === anchor.dataset.id);
+  const kept = anchor && links(list).find((node) => node.dataset.id === anchor.dataset.id);
   if (kept) window.scrollBy(0, kept.getBoundingClientRect().top - top);
   else window.scrollTo(scrollX, scrollY);
 }
@@ -119,9 +122,12 @@ function renderList() {
   const visible = posts.items.filter((item) => matches(item, filter));
   shown = visible.map((item) => item.id);
 
-  const fresh = visible.filter((item) => isNew(item, seen)).length;
+  const groups = group(visible, now);
+  const rows = groups.flatMap((g) => g.rows);
+  const total = group(posts.items, now).flatMap((g) => g.rows).length;
+  const fresh = rows.filter((items) => items.some((item) => isNew(item, seen))).length;
   const line = el('p', {}, [
-    ...(isActive(filter) ? [el('span', { text: `${visible.length} of ${posts.items.length}` })] : []),
+    ...(isActive(filter) ? [el('span', { text: `${rows.length} of ${total}` })] : []),
     ...(seen && fresh > 0 ? [el('span', { class: 'new-count', text: `${fresh} new since ${dateTimeFmt.format(new Date(seen.at))}` })] : []),
   ]);
   // A live region, like #status: left alone when it would say the same.
@@ -145,7 +151,6 @@ function renderList() {
     return;
   }
 
-  const groups = group(visible, now);
   list.replaceChildren(
     ...(groups[0]?.label === 'First hour' ? [] : [nextThreadLine(posts)]),
     ...groups.map((g) =>
@@ -154,7 +159,7 @@ function renderList() {
         el(
           'ol',
           {},
-          g.items.map((item) => el('li', {}, [row(item, now)])),
+          g.rows.map((items) => el('li', {}, [row(items, now)])),
         ),
       ]),
     ),
@@ -163,16 +168,25 @@ function renderList() {
   for (const node of list.querySelectorAll('.row')) onScreen.observe(node);
 }
 
-/** @param {import('./lib.js').Item} item @param {number} now */
-function row(item, now) {
-  const fresh = isNew(item, seen);
-  const { company, role } = parts(item);
-  const a = el('a', { class: ['row', fresh ? 'new' : '', isRead(item, seen) ? 'read' : ''].filter(Boolean).join(' '), href: item.url, target: '_blank', rel: 'noopener' }, [
+/** New when any of its jobs is, read when all are. @param {import('./lib.js').Item[]} items newest first @param {number} now */
+function row(items, now) {
+  const [item] = items;
+  if (!item) return null;
+  const fresh = items.some((i) => isNew(i, seen));
+  const { company, role } = parts(items.length > 1 ? withoutPlace(item) : item);
+  const props = { class: ['row', fresh ? 'new' : '', items.every((i) => isRead(i, seen)) ? 'read' : ''].filter(Boolean).join(' ') };
+  const cells = [
     el('span', { class: 'age' }, [el('span', { text: age(item.posted_at, now) }), fresh ? el('span', { class: 'mark', text: 'new' }) : null]),
     el('span', { class: 'co', text: company }),
-    el('span', { class: 'role', text: role }),
+    el('span', { class: 'role', text: role }, items.length > 1 ? items.flatMap((i) => [document.createTextNode('\u00a0· '), jobLink(i, { text: i.place })]) : []),
     el('span', { class: 'src', text: sourceLabel(item) }),
-  ]);
+  ];
+  return items.length > 1 ? el('div', props, cells) : jobLink(item, props, cells);
+}
+
+/** @param {import('./lib.js').Item} item @param {{ class?: string, text?: string }} props @param {(Node | null)[]} [children] */
+function jobLink(item, props, children) {
+  const a = el('a', { ...props, href: item.url, target: '_blank', rel: 'noopener' }, children);
   a.dataset.id = item.id;
   return a;
 }

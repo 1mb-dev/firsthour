@@ -269,11 +269,12 @@ li + li {
   color: var(--ink-2);
 }
 
-.row:hover {
+a.row:hover {
   color: var(--ink);
 }
 
-.row:hover .role {
+a.row:hover .role,
+.role a {
   text-decoration: underline;
   text-decoration-thickness: var(--hair);
 }
@@ -385,6 +386,11 @@ footer p {
 }
 
 @media (pointer: coarse) {
+  .role a {
+    display: inline-block;
+    padding-block: var(--space-3);
+  }
+
   .row {
     min-height: var(--tap);
     align-content: center;

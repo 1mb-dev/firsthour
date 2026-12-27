@@ -363,6 +363,22 @@ describe('snapshot', () => {
     expect(() => parseSnapshot({ items: [] })).toThrow(SourceError);
   });
 
+  it('carries the place a title ends in, from the board to the page', async () => {
+    const job = (id: number, title: string, name?: string) => ({ id, title, first_published: NOW.toISOString(), location: { name } });
+    const jobs = [job(1, 'Engineer', ' Remote UK '), job(2, 'Remote Engineer'), job(3, `Remote ${'x'.repeat(200)}`, 'Remote UK')];
+    const { snapshot } = await buildSnapshot([{ platform: 'greenhouse', slug: 'acme', company: 'Acme' }], async () => ({ jobs }), NOW);
+    const read = parseSnapshot(JSON.parse(JSON.stringify(snapshot))).items;
+    expect(read.map((i) => i.place)).toEqual(['Remote UK', undefined, undefined]);
+    const served = select(read.map((i) => ({ ...i, body: '', remote: true })), NOW);
+    expect(served.map((i) => i.place)).toEqual(['Remote UK', undefined, undefined]);
+  });
+
+  it('drops a place the title does not end in', () => {
+    const row = { id: `boards:lever:a:${UUID}`, where: 'A careers', title: 'A | x | Remote', posted_at: NOW.toISOString(), place: 'Mars' };
+    const [item] = parseSnapshot({ generated: NOW.toISOString(), items: [row] }).items;
+    expect(select([{ ...item!, body: '', remote: true }], NOW)[0]).not.toHaveProperty('place');
+  });
+
   it.each([
     'hn:3',
     'boards:lever:a',
