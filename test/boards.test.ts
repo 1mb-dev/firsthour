@@ -1,14 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { apiUrl, jobUrl, parseBoard } from '../src/boards/ats.ts';
-import { discover, extractBoards, isValidSlug, type Board } from '../src/boards/discover.ts';
-import { buildSnapshot, parseSnapshot, SNAPSHOT_KEY } from '../src/boards/snapshot.ts';
+import { BOARDS_MAX, BOARDS_PER_POSTING, discover, extractBoards, isValidSlug, type Board } from '../src/boards/discover.ts';
+import { buildSnapshot, parseSnapshot, ROWS_MAX, ROWS_PER_BOARD, SNAPSHOT_KEY } from '../src/boards/snapshot.ts';
+import { select } from '../src/select.ts';
 import { boards as boardsAdapter } from '../src/sources/boards.ts';
 import { topLevelComments } from '../src/sources/hn.ts';
 import { SourceError, type Deps } from '../src/types.ts';
-import { fixture, META, minutesAgo, NOW } from './helpers.ts';
+import { candidate, fixture, META, minutesAgo, NOW } from './helpers.ts';
 
 const UUID = '0fbdba93-57e9-4833-bdc4-aee539ecda14';
 const board = (platform: Board['platform']): Board => META.boards.find((b) => b.platform === platform)!;
+
+/** A posting `minute` minutes into the month, linking Lever boards. */
+const posting = (minute: number, company: string, slugs: string[]) => ({
+  id: String(minute),
+  created_at: new Date(Date.UTC(2026, 9, 1, 0, minute)).toISOString(),
+  html: `${company} | Engineer | REMOTE<p>${slugs.map((s) => `https:&#x2F;&#x2F;jobs.lever.co&#x2F;${s}`).join(' ')}`,
+});
+
+const leverBoards = (n: number, prefix = 's'): Board[] => Array.from({ length: n }, (_, i) => ({ platform: 'lever', slug: `${prefix}${i}`, company: 'C' }));
+
+/** Remote Lever jobs, the newest posted `from` minutes ago. */
+const leverJobs = (n: number, from: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `${String(i).padStart(8, '0')}${UUID.slice(8)}`,
+    text: 'Engineer',
+    createdAt: Date.parse(minutesAgo(from + i)),
+    workplaceType: 'remote',
+  }));
 
 describe('discovery', () => {
   it.each([
@@ -36,16 +55,66 @@ describe('discovery', () => {
     expect(extractBoards(html)).toEqual([{ platform: 'ashby', slug: 'averyveryverylongcompanynamehere' }]);
   });
 
-  it('names the company from the newest posting and dedupes boards', () => {
-    const comments = [
-      { id: '2', created_at: '2026-10-02T00:00:00Z', html: 'Acme AI | Backend | REMOTE<p>https://jobs.ashbyhq.com/acme' },
-      { id: '1', created_at: '2026-09-02T00:00:00Z', html: 'Acme Labs | Backend | REMOTE<p>https://jobs.ashbyhq.com/acme' },
-    ];
-    expect(discover(comments)).toEqual([{ platform: 'ashby', slug: 'acme', company: 'Acme AI' }]);
+  it.each([
+    ['Acme', 'acme', 'Acme'],
+    ['Acme, Inc.', 'acmeinc', 'Acme, Inc'],
+    ['Acme Health', 'acmehealthcorporation', 'Acme Health'],
+    ['Acme', 'acme-health', 'Acme'],
+    ['Ácme', 'acme', 'Ácme'],
+    ['ACME, Inc.', 'acme', 'ACME'],
+    ['Acme (YC S20)', 'acme', 'Acme'],
+    ['Acme.com', 'acme', 'Acme'],
+    ['The Acme Co', 'the-acme', 'The Acme'],
+    ['Acme Remote', 'acme', 'Acme'],
+    ['🚀 Acme', 'acme', 'Acme'],
+  ])('for the name %s and the address %s shows %s', (name, slug, company) => {
+    expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company }]);
+  });
+
+  it.each([
+    ['Globex', 'acme'],
+    ['Globex Acme', 'acme'],
+    ['Globex', 'gl'],
+    ['Acmeville', 'acme'],
+    ['***', 'acme'],
+    ['日本', 'acme'],
+    ['日本 Acme', 'acme'],
+    ['Acme ⓢⓣⓤ Health', 'acme-health'],
+    ['Acme 🅂🅃 Health', 'acme-health'],
+    ['Acme \u202eHealth', 'acme-health'],
+  ])('shows the address when the name %s does not fit %s', (name, slug) => {
+    expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company: slug }]);
+  });
+
+  it('names the company from the newest posting whose name fits, and dedupes boards', () => {
+    const comments = [posting(1, 'Acme', ['acme']), posting(2, 'ACME', ['acme']), posting(3, 'Globex', ['acme'])];
+    expect(discover(comments).map((b) => b.company)).toEqual(['ACME']);
+    expect(discover([posting(1, 'Globex', ['acme']), posting(2, 'Acme', ['acme'])]).map((b) => b.company)).toEqual(['Acme']);
   });
 
   it('ignores links in comments that are not postings', () => {
     expect(discover([{ id: '1', created_at: '2026-10-02T00:00:00Z', html: 'I applied via https://jobs.lever.co/acme' }])).toEqual([]);
+  });
+
+  it('takes a few boards from one posting', () => {
+    const found = discover([posting(1, 'Acme', Array.from({ length: 500 }, (_, i) => `s${i}`))]);
+    expect(found).toHaveLength(BOARDS_PER_POSTING);
+  });
+
+  it('counts a link and its label once', () => {
+    const link = (s: string) => `<a href="https://jobs.lever.co/${s}">https://jobs.lever.co/${s}</a>`;
+    const html = `Acme | Engineer | REMOTE<p>${['a', 'b', 'c'].map(link).join(' ')}`;
+    expect(discover([{ id: '1', created_at: '2026-10-02T00:00:00Z', html }]).map((b) => b.slug)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps the earliest boards when a run finds more than it takes', () => {
+    const early = Array.from({ length: 30 }, (_, i) => posting(i, `Early${i}`, [`early${i}`]));
+    const late = Array.from({ length: 200 }, (_, i) => posting(100 + i, `Late${i}`, [`late${i}a`, `late${i}b`, `late${i}c`]));
+    for (const comments of [[...early, ...late], [...early, ...late].reverse()]) {
+      const slugs = discover(comments).map((b) => b.slug);
+      expect(slugs).toHaveLength(BOARDS_MAX);
+      expect(slugs).toEqual(expect.arrayContaining(early.map((_, i) => `early${i}`)));
+    }
   });
 
   it('discovers boards from the fixture thread', () => {
@@ -118,7 +187,11 @@ describe('ATS parsers', () => {
       ],
     };
     const posts = parseBoard(board('greenhouse'), json);
-    expect(posts.map((p) => p.remote)).toEqual([undefined, undefined]);
+    expect(posts.map((p) => p.remote)).toEqual([true, false]);
+    const named = parseBoard({ platform: 'greenhouse', slug: 'remote-people', company: 'remote-people' }, json);
+    expect(named.map((p) => p.remote)).toEqual([true, false]);
+    const sensing = { jobs: [{ id: 3, title: 'Remote Sensing Engineer', location: { name: 'Boston, MA' }, first_published: minutesAgo(60) }] };
+    expect(parseBoard(board('greenhouse'), sensing)[0]?.title).toBe(`${board('greenhouse').company} | Remote Sensing Engineer | Boston, MA`);
     expect(posts[0]?.title).toBe(`${board('greenhouse').company} | Senior Backend Engineer | Remote-US`);
     expect(posts.map((p) => p.id)).toEqual([`boards:greenhouse:${board('greenhouse').slug}:1`, `boards:greenhouse:${board('greenhouse').slug}:2`]);
   });
@@ -196,6 +269,52 @@ describe('snapshot', () => {
     expect(run.writable).toBe(false);
   });
 
+  it('judges writable on the boards that exist', async () => {
+    const run = await buildSnapshot([...leverBoards(30), ...leverBoards(60, 'gone')], async (b) => {
+      if (b.slug.startsWith('gone')) throw new SourceError('404');
+      return [];
+    }, NOW);
+    expect(run.writable).toBe(true);
+    expect(run.snapshot).toMatchObject({ boards_total: 90, boards_ok: 30 });
+  });
+
+  it('is not writable when most boards that exist fail', async () => {
+    const run = await buildSnapshot(leverBoards(30), async (b) => {
+      if (b.slug !== 's0') throw new SourceError('503');
+      return [];
+    }, NOW);
+    expect(run.writable).toBe(false);
+  });
+
+  it('is not writable when no board answers', async () => {
+    expect((await buildSnapshot(leverBoards(3), async () => { throw new SourceError('404'); }, NOW)).writable).toBe(false);
+  });
+
+  it('leaves room for other boards beside a busy one', async () => {
+    const [busy, quiet] = leverBoards(2);
+    const { snapshot } = await buildSnapshot([busy!, quiet!], async (b) => (b === busy ? leverJobs(400, 1) : leverJobs(1, 5000)), NOW);
+    const from = (b: Board) => snapshot.items.filter((i) => i.id.startsWith(`boards:lever:${b.slug}:`));
+    expect(from(busy!)).toHaveLength(ROWS_PER_BOARD);
+    expect(from(busy!)[0]?.posted_at).toBe(minutesAgo(1));
+    expect(from(quiet!)).toHaveLength(1);
+  });
+
+  it('lists every board before any board fills up', async () => {
+    const run = await buildSnapshot([...leverBoards(30), ...leverBoards(6, 'busy')], async (b) => (b.slug.startsWith('busy') ? leverJobs(100, 1) : leverJobs(2, 2880)), NOW);
+    expect(run.snapshot.items).toHaveLength(ROWS_MAX);
+    expect(run.snapshot.items.filter((i) => !i.id.includes(':busy'))).toHaveLength(60);
+  });
+
+  it('leaves room for the other sources, newest rows first', async () => {
+    const { snapshot } = await buildSnapshot(leverBoards(20), async () => leverJobs(30, 1), NOW);
+    expect(snapshot.items).toHaveLength(ROWS_MAX);
+    const times = snapshot.items.map((i) => i.posted_at);
+    expect(times).toEqual([...times].sort().reverse());
+    const hn = Array.from({ length: 50 }, (_, i) => candidate({ id: `hn:${i}`, posted_at: minutesAgo(6000) }));
+    const merged = select([...hn, ...snapshot.items.map((i) => ({ ...i, body: '', remote: true }))], NOW);
+    expect(merged.filter((i) => i.source === 'hn')).toHaveLength(50);
+  });
+
   it('is not writable with no boards at all', async () => {
     expect((await buildSnapshot([], async () => null, NOW)).writable).toBe(false);
   });
@@ -232,25 +351,37 @@ describe('snapshot', () => {
     expect(peak).toBe(6);
   });
 
-  it('validates what it reads back, dropping items with foreign urls', () => {
+  it('builds each link from its id when reading back, whatever the file says', () => {
+    const row = (id: string, url: unknown = 'https://jobs.lever.co/other/job') => ({ id, where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url });
     const snap = parseSnapshot({
       generated: NOW.toISOString(),
       boards_total: 2,
       boards_ok: 2,
-      items: [
-        { id: 'boards:lever:a:1', where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url: `https://jobs.lever.co/a/${UUID}` },
-        { id: 'boards:lever:a:2', where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url: 'javascript:alert(1)' },
-        { id: 'hn:3', where: 'x', title: 'x', posted_at: NOW.toISOString(), url: 'https://jobs.lever.co/a/b' },
-      ],
+      items: [row(`boards:lever:a:${UUID}`), row(`boards:ashby:a.b:${UUID}`, 'javascript:alert(1)'), row('boards:greenhouse:a_b:42', undefined)],
     });
-    expect(snap.items.map((i) => i.id)).toEqual(['boards:lever:a:1']);
+    expect(snap.items.map((i) => i.url)).toEqual([`https://jobs.lever.co/a/${UUID}`, `https://jobs.ashbyhq.com/a.b/${UUID}`, 'https://job-boards.greenhouse.io/a_b/jobs/42']);
     expect(() => parseSnapshot({ items: [] })).toThrow(SourceError);
+  });
+
+  it.each([
+    'hn:3',
+    'boards:lever:a',
+    'boards:lever:a:1',
+    'boards:greenhouse:a:1:2',
+    `boards:workday:a:${UUID}`,
+    `boards:toString:a:${UUID}`,
+    `boards:lever:..:${UUID}`,
+    `boards:lever:a/b:${UUID}`,
+    `boards:lever:embed:${UUID}`,
+  ])('drops a row whose id makes no link: %s', (id) => {
+    const items = [{ id, where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url: `https://jobs.lever.co/a/${UUID}` }];
+    expect(parseSnapshot({ generated: NOW.toISOString(), items }).items).toEqual([]);
   });
 });
 
 describe('boards source (KV)', () => {
   const item = {
-    id: 'boards:lever:a:1',
+    id: `boards:lever:a:${UUID}`,
     source: 'boards',
     where: 'A careers',
     title: 'A | Backend | Remote',

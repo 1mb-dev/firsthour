@@ -27,7 +27,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      withheld: ${{ steps.build.outcome == 'failure' }}
+      withheld: ${{ steps.build.outcome != 'success' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +39,7 @@ jobs:
       # Node builtins only, so no npm ci.
       - id: build
         continue-on-error: true
+        timeout-minutes: 8
         run: node scripts/snapshots.ts out
 
       # A deploy replaces the whole site, so carry over the published copy of any file the build withheld:

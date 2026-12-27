@@ -20,6 +20,9 @@ const PATTERNS: readonly [Platform, RegExp][] = [
 const SLUG = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const RESERVED = new Set(['embed']);
 const COMPANY_MAX = 60;
+/** Limits on one run. */
+export const BOARDS_PER_POSTING = 3;
+export const BOARDS_MAX = 150;
 
 // HN shortens long link labels to "jobs.ashbyhq.com/longcomp...", which would read as a second slug.
 export function isValidSlug(slug: string): boolean {
@@ -44,20 +47,52 @@ function companyOf(line: string): string {
   return Array.from(name).slice(0, COMPANY_MAX).join('').trim();
 }
 
+/** Letters of any script count as part of a word. */
+const WORD = /[\p{L}\p{N}\p{M}]+/gu;
+/** Words with ordinary punctuation between them. */
+const NAME = /^[\p{L}\p{N}\p{M}\x20-\x7e’]+$/u;
+
+function plain(text: string): string {
+  return text.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 /**
- * Boards linked from postings. Pass comments newest first: the first posting to link a board
- * names the company, so a renamed company shows its current name.
+ * The part of a posting's name that fits its board address: the first words that spell the address
+ * (`Acme` of `Acme Labs` on `acme`), else all of its words when the address starts with them (`Acme` on
+ * `acme-health`). Null when neither fits.
+ */
+function fittingName(company: string, slug: string): string | null {
+  const address = plain(slug);
+  const words = [...company.matchAll(WORD)];
+  let spelled = '';
+  for (const [i, { 0: word, index }] of words.entries()) {
+    spelled += plain(word);
+    const fits = spelled === address || (i === words.length - 1 && address.startsWith(spelled));
+    if (!spelled || !fits) continue;
+    const shown = company.slice(words[0]!.index, index + word.length);
+    return NAME.test(shown) ? shown : null;
+  }
+  return null;
+}
+
+/**
+ * Boards linked from postings, up to the limits above, earliest first. The newest posting whose name
+ * fits the address names the company, so a renamed company shows its current name; without one, the
+ * address stands in.
  */
 export function discover(comments: readonly Comment[]): Board[] {
   const boards = new Map<string, Board>();
-  for (const comment of comments) {
+  const oldestFirst = [...comments].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const comment of oldestFirst) {
     const line = firstLine(htmlToText(comment.html));
     if (!isPostingShape(line)) continue;
     const company = companyOf(line);
     if (!company) continue;
-    for (const { platform, slug } of extractBoards(comment.html)) {
-      const key = `${platform}:${slug}`;
-      if (!boards.has(key)) boards.set(key, { platform, slug, company });
+    const linked = new Map(extractBoards(comment.html).map((b) => [`${b.platform}:${b.slug}`, b]));
+    for (const [key, { platform, slug }] of [...linked].slice(0, BOARDS_PER_POSTING)) {
+      const known = boards.get(key);
+      if (!known && boards.size >= BOARDS_MAX) continue;
+      boards.set(key, { platform, slug, company: fittingName(company, slug) ?? known?.company ?? slug });
     }
   }
   return [...boards.values()];
