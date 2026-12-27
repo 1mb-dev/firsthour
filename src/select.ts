@@ -54,6 +54,11 @@ function passesPostingGate(c: Candidate): boolean {
   return c.source !== 'hn' || isPostingShape(c.title);
 }
 
+/** Board text the page can show as a link by itself: something to read, and no address to mistake for the link's own. */
+function isLinkText(place: string): boolean {
+  return /[\p{L}\p{N}]/u.test(place) && !/https?:|www\./i.test(place);
+}
+
 /** Gates, window, sort, cap. Input order is source order, which breaks ties. */
 export function select(candidates: readonly Candidate[], now: Date): Item[] {
   const t = now.getTime();
@@ -67,6 +72,7 @@ export function select(candidates: readonly Candidate[], now: Date): Item[] {
     // Last: the only gate that reads the body, which hn converts on first read.
     if (!c.pregated && isDenied(c)) return;
     seen.add(c.id);
+    const title = truncate(c.title, TITLE_MAX);
     kept.push({
       ts,
       order,
@@ -74,7 +80,8 @@ export function select(candidates: readonly Candidate[], now: Date): Item[] {
         id: c.id,
         source: c.source,
         where: c.where,
-        title: truncate(c.title, TITLE_MAX),
+        title,
+        ...(c.place && title.endsWith(` | ${c.place}`) && isLinkText(c.place) && { place: c.place }),
         posted_at: new Date(ts).toISOString(),
         url: c.url,
       },

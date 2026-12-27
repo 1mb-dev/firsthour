@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS } from '../public/lib.js';
+import { accept, age, allDown, countRows, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS, withoutPlace } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const item = (id: string, postedAgo: number, title = 'Acme | Backend Engineer | Remote', where = 'HN Who is hiring (Oct)') => ({
   id,
   source: 'hn' as const,
@@ -27,14 +28,55 @@ describe('age', () => {
 });
 
 describe('group', () => {
+  const ids = (items: Parameters<typeof group>[0]) => group(items, NOW).map((g) => [g.label, g.rows.map((r) => r.map((i) => i.id))]);
+  const job = (n: number, place: string, postedAgo = 2 * DAY, { slug = 'acme', role = 'Backend Engineer' } = {}) => ({
+    ...item(`boards:greenhouse:${slug}:${n}`, postedAgo, `Acme | ${role} | ${place}`, 'Acme careers'), source: 'boards' as const, place,
+  });
+
   it('splits by the hour and day boundaries and hides empty groups', () => {
-    const groups = group([item('a', 59 * MIN), item('b', 60 * MIN), item('c', 3 * 24 * 60 * MIN)], NOW);
-    expect(groups.map((g) => [g.label, g.items.map((i) => i.id)])).toEqual([
-      ['First hour', ['a']],
-      ['Last 24 hours', ['b']],
-      ['This week', ['c']],
+    expect(ids([item('a', 59 * MIN), item('b', 60 * MIN), item('c', 3 * DAY)])).toEqual([
+      ['First hour', [['a']]],
+      ['Last 24 hours', [['b']]],
+      ['This week', [['c']]],
     ]);
-    expect(group([item('c', 3 * 24 * 60 * MIN)], NOW).map((g) => g.label)).toEqual(['This week']);
+    expect(ids([item('c', 3 * DAY)])).toEqual([['This week', [['c']]]]);
+  });
+
+  it('puts one role in several places on one row, where the newest was', () => {
+    const items = [job(1, 'Remote UK'), item('hn', 2 * DAY + 1), job(2, 'Remote Spain', 2 * DAY + 2), job(3, 'Remote Sweden', 2 * DAY + 3)];
+    expect(ids(items)).toEqual([['This week', [['boards:greenhouse:acme:1', 'boards:greenhouse:acme:2', 'boards:greenhouse:acme:3'], ['hn']]]]);
+  });
+
+  it('keeps apart other roles, other boards, other ages, and rows without a place', () => {
+    const plain = { ...job(5, 'Remote UK'), place: undefined };
+    const items = [job(1, 'Remote UK', MIN), job(2, 'Remote UK'), job(3, 'Remote UK', 2 * DAY, { role: 'Designer' }), job(4, 'Remote UK', 2 * DAY, { slug: 'other' }), plain, item('a', 2 * DAY), item('b', 2 * DAY)];
+    expect(group(items, NOW).flatMap((g) => g.rows.map((r) => r.length))).toEqual([1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it('gives two openings in the same place a row each', () => {
+    const items = [job(1, 'Remote UK'), job(2, 'Remote UK'), job(3, 'Remote Spain')];
+    expect(group(items, NOW).flatMap((g) => g.rows.map((r) => r.map((i) => i.id.slice(-1))))).toEqual([['1', '3'], ['2']]);
+  });
+
+  it('marks a row new when any of its jobs is, and read when all are', () => {
+    const two = [job(1, 'Remote UK'), job(2, 'Remote Spain')];
+    const [a, b] = two.map((i) => i.id) as [string, string];
+    const state = (ids: string[], read: string[]) => { const { fresh, read: r } = rowState(two, { ids: new Set(ids), read: new Set(read), at: ago(DAY) }); return [fresh, r]; };
+    expect([state([a, b], [a]), state([a, b], [a, b]), state([a], [a])]).toEqual([[false, false], [false, true], [true, false]]);
+    expect(rowState(two, null)).toMatchObject({ fresh: false, read: false, title: { title: 'Acme | Backend Engineer' } });
+    expect(rowState(two.slice(0, 1), null).title).toBe(two[0]);
+  });
+
+  it('counts rows, not jobs', () => {
+    const all = [job(1, 'Remote UK'), job(2, 'Remote Spain'), item('a', 2 * DAY), item('b', 2 * DAY)];
+    const seen = { ids: new Set(['a']), read: new Set<string>(), at: ago(DAY) };
+    expect(countRows(all, NOW, seen)).toEqual({ rows: 3, fresh: 2 });
+    expect(countRows(all, NOW, null)).toEqual({ rows: 3, fresh: 0 });
+  });
+
+  it('names a shared role without its place', () => {
+    expect(parts(withoutPlace(job(1, 'Remote UK')))).toEqual({ company: 'Acme', role: 'Backend Engineer' });
+    expect(withoutPlace(item('a', 0)).title).toBe('Acme | Backend Engineer | Remote');
   });
 });
 

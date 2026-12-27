@@ -11,6 +11,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 - Snapshot runs start one another about every 2 hours; the GitHub schedule is the backup
 - An open tab refreshes when you come back to it, and every five minutes while visible
 - The filter takes `+term` for words a row must have, and a space is enough before `+` or `-`
+- A board's role in several places is one row, with a link for each
 
 ### Fixed
 

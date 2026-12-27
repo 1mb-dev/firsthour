@@ -98,7 +98,8 @@ export function parseSnapshot(json: unknown): Snapshot {
     const posted = str(raw.posted_at);
     const url = id && linkFor(id);
     if (!url || !where || !title || !posted) continue;
-    items.push({ id, source: 'boards', where, title, posted_at: posted, url });
+    const place = str(raw.place);
+    items.push({ id, source: 'boards', where, title, ...(place && { place }), posted_at: posted, url });
   }
   return {
     generated,

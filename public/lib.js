@@ -2,7 +2,7 @@
 // Pure page logic. No DOM here, so vitest can test it directly.
 
 /**
- * @typedef {{ id: string, source: 'hn' | 'yc' | 'boards', where: string, title: string, posted_at: string, url: string }} Item
+ * @typedef {{ id: string, source: 'hn' | 'yc' | 'boards', where: string, title: string, place?: string, posted_at: string, url: string }} Item
  * @typedef {{ id: string, ok: boolean, fetched_at: string, error: string | null, count: number }} Status
  * @typedef {{ generated: string, stale: boolean, sources: Status[], next_thread: string, items: Item[] }} Posts
  * @typedef {{ include: string[], require: string[], exclude: string[] }} Filter any of include, all of require, none of exclude
@@ -29,8 +29,31 @@ const GROUPS = [
   { label: 'This week', max: Infinity },
 ];
 
+/** The item as its role alone, for a row that lists the places itself. @param {Item} item @returns {Item} */
+export function withoutPlace(item) {
+  return item.place ? { ...item, title: item.title.slice(0, -` | ${item.place}`.length) } : item;
+}
+
 /**
- * Items keep their order (newest first); empty groups are left out.
+ * One row per role: a board's jobs that differ only in place share one, where the newest is.
+ * @param {Item[]} items @returns {Item[][]}
+ */
+function toRows(items) {
+  /** @type {{ key: string, items: Item[] }[]} */
+  const rows = [];
+  for (const item of items) {
+    // The id without its job number names the board.
+    const key = item.place ? `${item.id.slice(0, item.id.lastIndexOf(':'))}\n${withoutPlace(item).title}` : item.id;
+    // Two openings in one place get a row each: links with the same words could not be told apart.
+    const row = rows.find((r) => r.key === key && !r.items.some((i) => i.place === item.place));
+    if (row) row.items.push(item);
+    else rows.push({ key, items: [item] });
+  }
+  return rows.map((r) => r.items);
+}
+
+/**
+ * Rows by age, newest first; empty groups are left out.
  * @param {Item[]} items @param {number} now
  */
 export function group(items, now) {
@@ -41,7 +64,7 @@ export function group(items, now) {
     const i = GROUPS.findIndex((g) => ms < g.max);
     groups[i]?.items.push(item);
   }
-  return groups.filter((g) => g.items.length > 0);
+  return groups.filter((g) => g.items.length > 0).map((g) => ({ label: g.label, rows: toRows(g.items) }));
 }
 
 /** @param {string} q @returns {Filter} */
@@ -207,6 +230,22 @@ export function isNew(item, seen) {
 /** On screen during an earlier visit, or before a reload. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
 export function isRead(item, seen) {
   return seen !== null && seen.read.has(item.id);
+}
+
+/** A row is new when any of its jobs is, and read when all are. `title` is the item to name it by. @param {Item[]} items @param {Seen | null} seen */
+export function rowState(items, seen) {
+  const [first] = items;
+  return {
+    fresh: items.some((item) => isNew(item, seen)),
+    read: items.every((item) => isRead(item, seen)),
+    title: first && items.length > 1 ? withoutPlace(first) : first,
+  };
+}
+
+/** @param {Item[]} items @param {number} now @param {Seen | null} seen */
+export function countRows(items, now, seen) {
+  const rows = group(items, now).flatMap((g) => g.rows);
+  return { rows: rows.length, fresh: rows.filter((row) => rowState(row, seen).fresh).length };
 }
 
 // A URL or bare `www.` host, with its wrapping parens, the closing one possibly lost to the 160-char title cap.

@@ -123,6 +123,7 @@ export function parseBoard(board: Board, json: unknown): Candidate[] {
       source: 'boards',
       where: `${board.company} careers`,
       title: [board.company, job.title.trim(), job.place].filter(Boolean).join(' | '),
+      ...(job.place && { place: job.place }),
       posted_at: job.posted_at,
       url,
       body: job.body,

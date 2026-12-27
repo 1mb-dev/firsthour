@@ -3,13 +3,25 @@ import { describe, expect, it } from 'vitest';
 
 // app.js drives the DOM at import, so it is pinned by source rather than run.
 const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const link = source.match(/^function jobLink\([\s\S]*?^\}/m)?.[0] ?? '';
 const row = source.match(/^function row\([\s\S]*?^\}/m)?.[0] ?? '';
 
 describe('row link', () => {
   it('opens the posting in a new tab without handing it the page', () => {
-    expect(row).not.toBe('');
-    expect(row).toContain("target: '_blank'");
-    expect(row).toContain("rel: 'noopener'");
+    expect(link).toContain("target: '_blank'");
+    expect(link).toContain("rel: 'noopener'");
+    expect(row).toContain('jobLink(item, props, cells)');
+  });
+});
+
+describe('a role in several places', () => {
+  it('links each place, and marks and finds rows by those links', () => {
+    expect(row).toContain('jobLink(i, { text: i.place, label: ');
+    // Each link, as a row taller than the screen never shows enough of itself.
+    expect(source).toContain('for (const link of links()) onScreen.observe(link);');
+    expect(source.match(/\[\.\.\.links\(\)\]\.find\(/g)).toHaveLength(3);
+    // The row, as its links sit lower in a shared one.
+    expect(source).toContain("link.closest('.row')?.getBoundingClientRect().top");
   });
 });
 
