@@ -187,7 +187,8 @@ describe('cachedPosts', () => {
     it('answers before the page gives up', () => {
       const page = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
       const limit = /AbortSignal\.timeout\?*\.?\((\d+)_000\)/.exec(page)?.[1];
-      expect(SOURCE_TIMEOUT_MS).toBeLessThanOrEqual((Number(limit ?? 15) - 5) * 1000);
+      expect(limit).toBeDefined();
+      expect(SOURCE_TIMEOUT_MS).toBeLessThanOrEqual((Number(limit) - 5) * 1000);
     });
 
     it('retries hn after a minute, the rest after five', async () => {

@@ -1,10 +1,11 @@
 // @ts-check
-import { age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusText } from './lib.js';
+import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems } from './lib.js';
 
 /** @typedef {import('./lib.js').Posts} Posts */
 
 const list = /** @type {HTMLElement} */ (document.getElementById('list'));
 const status = /** @type {HTMLElement} */ (document.getElementById('status'));
+const updated = /** @type {HTMLElement} */ (document.getElementById('updated'));
 const notice = /** @type {HTMLElement} */ (document.getElementById('notice'));
 const count = /** @type {HTMLElement} */ (document.getElementById('count'));
 const input = /** @type {HTMLInputElement} */ (document.getElementById('q'));
@@ -35,6 +36,8 @@ let shown = [];
 let loading = false;
 /** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
 let quiet = false;
+/** The last refresh failed, so the page shows an older list. */
+let failed = false;
 /** Ids whose row was on screen during this visit. @type {Set<string>} */
 const viewed = new Set();
 const onScreen = new IntersectionObserver(
@@ -75,17 +78,19 @@ function retryButton() {
 
 /** @param {Posts} p */
 function renderStatus(p) {
-  status.replaceChildren(
-    el('span', { text: `Updated ${time(p.generated)}` }),
-    ...p.sources.map((s) => el('span', { class: s.ok ? '' : 'warn', text: statusText(s, time) })),
-  );
+  const when = (/** @type {string} */ iso) => dateTimeFmt.format(new Date(iso));
+  const items = statusItems(p, failed, when);
+  // A live region: left alone when it would say the same.
+  if (status.textContent !== items.map((s) => s.text).join('')) status.replaceChildren(...items.map((s) => el('span', { class: s.warn ? 'warn' : '', text: s.text })));
+  // Outside the live region, or every refresh would be read out. An older list is dated by its warning.
+  updated.textContent = failed || p.stale ? '' : `Updated ${time(p.generated)}`;
   notice.replaceChildren(
-    ...(p.stale ? [el('p', { class: 'banner', text: `Sources are unavailable. Showing the last good copy from ${time(p.generated)}.` })] : []),
+    ...(p.stale ? [el('p', { class: 'banner', text: `Sources are unavailable. Showing the last good copy from ${when(p.generated)}.` })] : []),
   );
 }
 
-/** The refreshed page, with the reader's row and keyboard focus where they were. @param {boolean} [changed] whether the status has something else to say */
-function render(changed = false) {
+/** The refreshed page, with the reader's row and keyboard focus where they were. */
+function render() {
   if (!posts) return;
   const { scrollX, scrollY } = window;
   const rows = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.row')]);
@@ -94,8 +99,7 @@ function render(changed = false) {
   const active = document.activeElement;
   const focused = active instanceof HTMLElement ? active.dataset.id : undefined;
   const button = active instanceof HTMLButtonElement && list.contains(active);
-  // #status is a live region: rebuilt only when it changes.
-  if (changed) renderStatus(posts);
+  renderStatus(posts);
   renderList();
   if (focused) rows().find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
   else if (button) list.querySelector('button')?.focus({ preventScroll: true });
@@ -188,20 +192,22 @@ async function load(background = false) {
     const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout?.(15_000) });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(`HTTP ${response.status}`);
     const body = /** @type {Posts} */ (await response.json());
-    // Not seen yet: the refresh on coming back shows it.
-    if (quiet && document.visibilityState === 'hidden') return;
-    // Every source down and no last good copy: keep the list the reader has, and say so.
-    const next = quiet && posts?.items.length && allDown(body) ? { ...posts, stale: true, sources: body.sources } : body;
-    const changed = JSON.stringify([next.generated, next.stale, next.sources]) !== JSON.stringify([posts?.generated, posts?.stale, posts?.sources]);
+    const next = accept(posts, body, quiet, document.visibilityState === 'hidden');
+    if (!next) return;
     posts = next;
-    render(changed);
+    failed = false;
+    render();
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
     if (quiet) {
+      // Like an answer: a hidden tab refreshes again on coming back.
+      if (document.visibilityState === 'hidden') return;
+      failed = true;
       render();
     } else {
       posts = null;
       status.replaceChildren();
+      updated.textContent = '';
       notice.replaceChildren();
       count.textContent = '';
       list.replaceChildren(el('p', { class: 'empty', text: 'Could not reach firsthour.' }), retryButton());

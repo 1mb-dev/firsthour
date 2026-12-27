@@ -232,12 +232,34 @@ export function sourceLabel(item) {
 
 const NAMES = { hn: 'HN', yc: 'HN jobs', boards: 'Boards' };
 
-/** @param {Status} s @param {(iso: string) => string} time */
-export function statusText(s, time) {
+/** @param {Status} s @param {string} generated @param {(iso: string) => string} when */
+function statusText(s, generated, when) {
   const name = NAMES[/** @type {keyof typeof NAMES} */ (s.id)] ?? s.id;
   if (s.ok) return `${name} ok`;
-  if (s.error === 'stale') return `${name} stale since ${time(s.fetched_at)}`;
+  if (s.error === 'stale') return `${name} stale since ${when(s.fetched_at)}`;
+  // It failed, but some rows are listed: earlier ones, or what this fetch did get.
+  if (s.count > 0) return `${name} incomplete (${s.error})${s.fetched_at === generated ? '' : `, from ${when(s.fetched_at)}`}`;
   return `${name} unavailable (${s.error})`;
+}
+
+/**
+ * What the status line says. After a failed refresh the source states are out of date, so none is repeated.
+ * @param {Posts} posts @param {boolean} failed @param {(iso: string) => string} when a date and time: any of these can be from another day
+ */
+export function statusItems(posts, failed, when) {
+  if (failed) return [{ text: `Could not refresh.${posts.items.length ? ` Showing the list from ${when(posts.generated)}` : ''}`, warn: true }];
+  return posts.sources.map((s) => ({ text: statusText(s, posts.generated, when), warn: !s.ok }));
+}
+
+/**
+ * The list to show after an answer, or null to leave the page alone: a hidden tab refreshes again on coming back.
+ * With every source down and no last good copy, a background refresh keeps the list the reader has.
+ * @param {Posts | null} posts @param {Posts} body @param {boolean} background @param {boolean} hidden @returns {Posts | null}
+ */
+export function accept(posts, body, background, hidden) {
+  if (!background) return body;
+  if (hidden) return null;
+  return posts?.items.length && allDown(body) ? { ...posts, stale: true, sources: body.sources } : body;
 }
 
 /** @param {Posts} posts */
