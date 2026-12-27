@@ -71,6 +71,50 @@ describe('filter', () => {
     expect(matches(item('2', 0, 'Acme | Node.js | Remote'), parseFilter('node.js'))).toBe(true);
   });
 
+  it('treats common place names and their short forms as the same', () => {
+    const us = item('1', 0, 'Acme | Engineer | Remote (United States)');
+    const usShort = item('2', 0, 'Acme | Engineer | Remote (US)');
+    const uk = item('3', 0, 'Acme | Engineer | London, United Kingdom');
+    const ukShort = item('4', 0, 'Acme | Engineer | London, UK');
+    expect(matches(us, parseFilter('us'))).toBe(true);
+    expect(matches(usShort, parseFilter('usa'))).toBe(true);
+    expect(matches(usShort, parseFilter('united states'))).toBe(true);
+    expect(matches(us, parseFilter('-us'))).toBe(false);
+    expect(matches(usShort, parseFilter('-us'))).toBe(false);
+    expect(matches(uk, parseFilter('-uk'))).toBe(false);
+    expect(matches(ukShort, parseFilter('-uk'))).toBe(false);
+    expect(matches(ukShort, parseFilter('united kingdom'))).toBe(true);
+    expect(matches(uk, parseFilter('uk'))).toBe(true);
+    expect(matches(item('5', 0, 'Acme | Engineer | Remote (U.S.)'), parseFilter('united states'))).toBe(true);
+    expect(matches(item('6', 0, 'Acme | Engineer | Remote (U.S)'), parseFilter('us'))).toBe(true);
+    expect(matches(item('7', 0, 'Acme | Engineer | Remote (U.S.A)'), parseFilter('united states'))).toBe(true);
+    expect(matches(item('8', 0, 'Acme | Engineer | London (U.K.)'), parseFilter('-uk'))).toBe(false);
+    expect(matches(item('9', 0, 'Acme | Engineer | Remote (UAE)'), parseFilter('united arab emirates'))).toBe(true);
+    expect(matches(item('10', 0, 'Acme | User Researcher | Remote'), parseFilter('us'))).toBe(false);
+  });
+
+  it('does not take other words or places for a short form', () => {
+    const uses = item('1', 0, 'Acme | Engineer, uses Rust | Remote (Spain)');
+    for (const term of ['us', 'usa', 'united states']) {
+      expect(matches(uses, parseFilter(term))).toBe(false);
+      expect(matches(uses, parseFilter(`-${term}`))).toBe(true);
+    }
+    expect(matches(item('2', 0, 'Acme | Engineer | Remote (Latin America)'), parseFilter('-us'))).toBe(true);
+    expect(matches(item('3', 0, 'Acme | Engineer | Vancouver, British Columbia'), parseFilter('-uk'))).toBe(true);
+    expect(matches(item('4', 0, 'Acme | Engineer | Remote (Ukraine)'), parseFilter('uk'))).toBe(false);
+    const pronoun = item('5', 0, 'Acme | Join us | Remote (Spain), $150k USD');
+    for (const term of ['usa', 'united states']) {
+      expect(matches(pronoun, parseFilter(term))).toBe(false);
+      expect(matches(pronoun, parseFilter(`-${term}`))).toBe(true);
+    }
+  });
+
+  it('knows the EU and Great Britain by both names', () => {
+    expect(matches(item('1', 0, 'Acme | Engineer | Remote (EU)'), parseFilter('european union'))).toBe(true);
+    expect(matches(item('2', 0, 'Acme | Engineer | Remote (European Union)'), parseFilter('-eu'))).toBe(false);
+    expect(matches(item('3', 0, 'Acme | Engineer | Great Britain'), parseFilter('uk'))).toBe(true);
+  });
+
   it('an empty filter matches everything', () => {
     expect(matches(item('1', 0), parseFilter(''))).toBe(true);
   });

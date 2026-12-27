@@ -15,7 +15,7 @@ Thread postings need a `Company | Role | …` header. Every role must pass a rem
 ## How it runs
 
 ```
-snapshots.yml (GitHub Actions, every 2h; hourly on days 1-5)
+snapshots.yml (GitHub Actions, about every 2h; hourly on days 1-5; chain.yml keeps it going)
   builds boards.json + hn.json  ->  GitHub Pages (data only)
 
 Cloudflare Worker (Workers Free)
