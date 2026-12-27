@@ -79,7 +79,7 @@ export async function buildPosts(
   };
 }
 
-/** `body` with the rows `lastGood` has for the given sources, their counts, and when those rows are from. Errors stay. */
+/** `body` with the rows `lastGood` has for the given sources, their counts, when those rows are from, and the thread due after theirs. Errors stay. */
 export function withLastGood(body: PostsBody, lastGood: PostsBody, ids: readonly SourceId[]): PostsBody {
   // `where` names the hn thread. Only one is listed: the one in the list with the newer hn data.
   const at = (list: PostsBody) => list.sources.find((s) => s.id === 'hn')?.fetched_at ?? '';
@@ -98,7 +98,7 @@ export function withLastGood(body: PostsBody, lastGood: PostsBody, ids: readonly
     const older = ids.includes(s.id) && count > 0 && from && (s.count === 0 || from > s.fetched_at);
     return { ...s, count, ...(older && { fetched_at: from }) };
   });
-  return { ...body, sources, items };
+  return { ...body, sources, next_thread: newer.next_thread, items };
 }
 
 /** No source answered and none carried posts: a stale source with items still counts as data. */
