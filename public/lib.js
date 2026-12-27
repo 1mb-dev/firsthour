@@ -39,14 +39,17 @@ export function withoutPlace(item) {
  * @param {Item[]} items @returns {Item[][]}
  */
 function toRows(items) {
-  /** @type {Map<string, Item[]>} */
-  const rows = new Map();
+  /** @type {{ key: string, items: Item[] }[]} */
+  const rows = [];
   for (const item of items) {
     // The id without its job number names the board.
     const key = item.place ? `${item.id.slice(0, item.id.lastIndexOf(':'))}\n${withoutPlace(item).title}` : item.id;
-    rows.set(key, [...(rows.get(key) ?? []), item]);
+    // Two openings in one place get a row each: links with the same words could not be told apart.
+    const row = rows.find((r) => r.key === key && !r.items.some((i) => i.place === item.place));
+    if (row) row.items.push(item);
+    else rows.push({ key, items: [item] });
   }
-  return [...rows.values()];
+  return rows.map((r) => r.items);
 }
 
 /**
@@ -227,6 +230,22 @@ export function isNew(item, seen) {
 /** On screen during an earlier visit, or before a reload. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
 export function isRead(item, seen) {
   return seen !== null && seen.read.has(item.id);
+}
+
+/** A row is new when any of its jobs is, and read when all are. `title` is the item to name it by. @param {Item[]} items @param {Seen | null} seen */
+export function rowState(items, seen) {
+  const [first] = items;
+  return {
+    fresh: items.some((item) => isNew(item, seen)),
+    read: items.every((item) => isRead(item, seen)),
+    title: first && items.length > 1 ? withoutPlace(first) : first,
+  };
+}
+
+/** @param {Item[]} items @param {number} now @param {Seen | null} seen */
+export function countRows(items, now, seen) {
+  const rows = group(items, now).flatMap((g) => g.rows);
+  return { rows: rows.length, fresh: rows.filter((row) => rowState(row, seen).fresh).length };
 }
 
 // A URL or bare `www.` host, with its wrapping parens, the closing one possibly lost to the 160-char title cap.

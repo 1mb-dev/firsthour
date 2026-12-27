@@ -16,9 +16,12 @@ describe('row link', () => {
 
 describe('a role in several places', () => {
   it('links each place, and marks and finds rows by those links', () => {
-    expect(row).toContain('jobLink(i, { text: i.place })');
-    expect(source).toContain('for (const link of links(entry.target)) viewed.add(');
-    expect(source.match(/links\(list\)\.find\(/g)).toHaveLength(3);
+    expect(row).toContain('jobLink(i, { text: i.place, label: ');
+    // Each link, as a row taller than the screen never shows enough of itself.
+    expect(source).toContain('for (const link of links()) onScreen.observe(link);');
+    expect(source.match(/\[\.\.\.links\(\)\]\.find\(/g)).toHaveLength(3);
+    // The row, as its links sit lower in a shared one.
+    expect(source).toContain("link.closest('.row')?.getBoundingClientRect().top");
   });
 });
 

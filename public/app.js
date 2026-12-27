@@ -1,5 +1,5 @@
 // @ts-check
-import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, withoutPlace } from './lib.js';
+import { accept, age, allDown, countRows, group, isActive, isNew, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems } from './lib.js';
 
 /** @typedef {import('./lib.js').Posts} Posts */
 
@@ -47,28 +47,30 @@ const viewed = new Set();
 const onScreen = new IntersectionObserver(
   (entries) => {
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      for (const link of links(entry.target)) viewed.add(link.dataset.id ?? '');
+      const id = entry.target instanceof HTMLElement ? entry.target.dataset.id : undefined;
+      if (!entry.isIntersecting || !id) continue;
+      viewed.add(id);
       onScreen.unobserve(entry.target);
     }
   },
   { threshold: 0.6 },
 );
 
-/** The job links in a row, or in the whole list. A row for one job is itself the link. @param {Element} root */
-function links(root) {
-  return /** @type {HTMLElement[]} */ ([...(root.matches('[data-id]') ? [root] : []), ...root.querySelectorAll('[data-id]')]);
+/** Every job's link. A row for one job is itself the link; a shared row holds several. */
+function links() {
+  return /** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll('[data-id]'));
 }
 
 /**
  * @param {string} tag
- * @param {{ class?: string, text?: string, href?: string, target?: string, rel?: string }} [props]
+ * @param {{ class?: string, text?: string, label?: string, href?: string, target?: string, rel?: string }} [props]
  * @param {(Node | null)[]} [children]
  */
 function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
   if (props.class) node.className = props.class;
   if (props.text !== undefined) node.textContent = props.text;
+  if (props.label !== undefined) node.setAttribute('aria-label', props.label);
   if (node instanceof HTMLAnchorElement) {
     if (props.href !== undefined) node.href = props.href;
     if (props.target !== undefined) node.target = props.target;
@@ -101,17 +103,19 @@ function renderStatus(p) {
 function render() {
   if (!posts) return;
   const { scrollX, scrollY } = window;
-  const anchor = scrollY > 0 ? links(list).find((node) => node.getBoundingClientRect().bottom > 0) : undefined;
-  const top = anchor?.getBoundingClientRect().top ?? 0;
+  const anchor = scrollY > 0 ? [...links()].find((node) => node.getBoundingClientRect().bottom > 0) : undefined;
+  // The row, not the link: a link sits lower once its row is shared.
+  const rowTop = (/** @type {HTMLElement} */ link) => link.closest('.row')?.getBoundingClientRect().top ?? 0;
+  const top = anchor ? rowTop(anchor) : 0;
   const active = document.activeElement;
   const focused = active instanceof HTMLElement ? active.dataset.id : undefined;
   const button = active instanceof HTMLButtonElement && list.contains(active);
   renderStatus(posts);
   renderList();
-  if (focused) links(list).find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
+  if (focused) [...links()].find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
   else if (button) list.querySelector('button')?.focus({ preventScroll: true });
-  const kept = anchor && links(list).find((node) => node.dataset.id === anchor.dataset.id);
-  if (kept) window.scrollBy(0, kept.getBoundingClientRect().top - top);
+  const kept = anchor && [...links()].find((node) => node.dataset.id === anchor.dataset.id);
+  if (kept) window.scrollBy(0, rowTop(kept) - top);
   else window.scrollTo(scrollX, scrollY);
 }
 
@@ -123,11 +127,9 @@ function renderList() {
   shown = visible.map((item) => item.id);
 
   const groups = group(visible, now);
-  const rows = groups.flatMap((g) => g.rows);
-  const total = group(posts.items, now).flatMap((g) => g.rows).length;
-  const fresh = rows.filter((items) => items.some((item) => isNew(item, seen))).length;
+  const { rows, fresh } = countRows(visible, now, seen);
   const line = el('p', {}, [
-    ...(isActive(filter) ? [el('span', { text: `${rows.length} of ${total}` })] : []),
+    ...(isActive(filter) ? [el('span', { text: `${rows} of ${countRows(posts.items, now, seen).rows}` })] : []),
     ...(seen && fresh > 0 ? [el('span', { class: 'new-count', text: `${fresh} new since ${dateTimeFmt.format(new Date(seen.at))}` })] : []),
   ]);
   // A live region, like #status: left alone when it would say the same.
@@ -165,26 +167,29 @@ function renderList() {
     ),
   );
   onScreen.disconnect();
-  for (const node of list.querySelectorAll('.row')) onScreen.observe(node);
+  for (const link of links()) onScreen.observe(link);
 }
 
-/** New when any of its jobs is, read when all are. @param {import('./lib.js').Item[]} items newest first @param {number} now */
+/** @param {import('./lib.js').Item[]} items newest first @param {number} now */
 function row(items, now) {
   const [item] = items;
-  if (!item) return null;
-  const fresh = items.some((i) => isNew(i, seen));
-  const { company, role } = parts(items.length > 1 ? withoutPlace(item) : item);
-  const props = { class: ['row', fresh ? 'new' : '', items.every((i) => isRead(i, seen)) ? 'read' : ''].filter(Boolean).join(' ') };
+  const { fresh, read, title } = rowState(items, seen);
+  if (!item || !title) return null;
+  const { company, role } = parts(title);
+  const props = { class: ['row', fresh ? 'new' : '', read ? 'read' : ''].filter(Boolean).join(' ') };
+  const shared = items.length > 1;
+  // A place alone says little to someone tabbing from link to link.
+  const label = (/** @type {import('./lib.js').Item} */ i) => [i.place, role, company, isNew(i, seen) ? 'new' : ''].filter(Boolean).join(', ');
   const cells = [
     el('span', { class: 'age' }, [el('span', { text: age(item.posted_at, now) }), fresh ? el('span', { class: 'mark', text: 'new' }) : null]),
     el('span', { class: 'co', text: company }),
-    el('span', { class: 'role', text: role }, items.length > 1 ? items.flatMap((i) => [document.createTextNode('\u00a0· '), jobLink(i, { text: i.place })]) : []),
+    el('span', { class: 'role', text: role }, shared ? items.flatMap((i) => [document.createTextNode('\u00a0· '), jobLink(i, { text: i.place, label: label(i) })]) : []),
     el('span', { class: 'src', text: sourceLabel(item) }),
   ];
-  return items.length > 1 ? el('div', props, cells) : jobLink(item, props, cells);
+  return shared ? el('div', props, cells) : jobLink(item, props, cells);
 }
 
-/** @param {import('./lib.js').Item} item @param {{ class?: string, text?: string }} props @param {(Node | null)[]} [children] */
+/** @param {import('./lib.js').Item} item @param {{ class?: string, text?: string, label?: string }} props @param {(Node | null)[]} [children] */
 function jobLink(item, props, children) {
   const a = el('a', { ...props, href: item.url, target: '_blank', rel: 'noopener' }, children);
   a.dataset.id = item.id;

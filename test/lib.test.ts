@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS, withoutPlace } from '../public/lib.js';
+import { accept, age, allDown, countRows, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS, withoutPlace } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -51,6 +51,27 @@ describe('group', () => {
     const plain = { ...job(5, 'Remote UK'), place: undefined };
     const items = [job(1, 'Remote UK', MIN), job(2, 'Remote UK'), job(3, 'Remote UK', 2 * DAY, { role: 'Designer' }), job(4, 'Remote UK', 2 * DAY, { slug: 'other' }), plain, item('a', 2 * DAY), item('b', 2 * DAY)];
     expect(group(items, NOW).flatMap((g) => g.rows.map((r) => r.length))).toEqual([1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it('gives two openings in the same place a row each', () => {
+    const items = [job(1, 'Remote UK'), job(2, 'Remote UK'), job(3, 'Remote Spain')];
+    expect(group(items, NOW).flatMap((g) => g.rows.map((r) => r.map((i) => i.id.slice(-1))))).toEqual([['1', '3'], ['2']]);
+  });
+
+  it('marks a row new when any of its jobs is, and read when all are', () => {
+    const two = [job(1, 'Remote UK'), job(2, 'Remote Spain')];
+    const [a, b] = two.map((i) => i.id) as [string, string];
+    const state = (ids: string[], read: string[]) => { const { fresh, read: r } = rowState(two, { ids: new Set(ids), read: new Set(read), at: ago(DAY) }); return [fresh, r]; };
+    expect([state([a, b], [a]), state([a, b], [a, b]), state([a], [a])]).toEqual([[false, false], [false, true], [true, false]]);
+    expect(rowState(two, null)).toMatchObject({ fresh: false, read: false, title: { title: 'Acme | Backend Engineer' } });
+    expect(rowState(two.slice(0, 1), null).title).toBe(two[0]);
+  });
+
+  it('counts rows, not jobs', () => {
+    const all = [job(1, 'Remote UK'), job(2, 'Remote Spain'), item('a', 2 * DAY), item('b', 2 * DAY)];
+    const seen = { ids: new Set(['a']), read: new Set<string>(), at: ago(DAY) };
+    expect(countRows(all, NOW, seen)).toEqual({ rows: 3, fresh: 2 });
+    expect(countRows(all, NOW, null)).toEqual({ rows: 3, fresh: 0 });
   });
 
   it('names a shared role without its place', () => {

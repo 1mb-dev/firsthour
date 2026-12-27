@@ -6,7 +6,7 @@ export interface Item {
   source: SourceId;
   where: string;
   title: string;
-  /** Boards only: where the job is, when `title` ends in exactly ` | ${place}`. The page groups on it. */
+  /** Boards only: where the job is, when `title` ends in exactly ` | ${place}`. The page groups on it and links it. */
   place?: string;
   posted_at: string;
   url: string;

@@ -55,6 +55,11 @@ function passesPostingGate(c: Candidate): boolean {
 }
 
 /** Gates, window, sort, cap. Input order is source order, which breaks ties. */
+/** Board text the page can show as a link by itself: something to read, and no address to mistake for the link's own. */
+function isLinkText(place: string): boolean {
+  return /[\p{L}\p{N}]/u.test(place) && !/https?:|www\./i.test(place);
+}
+
 export function select(candidates: readonly Candidate[], now: Date): Item[] {
   const t = now.getTime();
   const seen = new Set<string>();
@@ -76,7 +81,7 @@ export function select(candidates: readonly Candidate[], now: Date): Item[] {
         source: c.source,
         where: c.where,
         title,
-        ...(c.place && title.endsWith(` | ${c.place}`) && { place: c.place }),
+        ...(c.place && title.endsWith(` | ${c.place}`) && isLinkText(c.place) && { place: c.place }),
         posted_at: new Date(ts).toISOString(),
         url: c.url,
       },
