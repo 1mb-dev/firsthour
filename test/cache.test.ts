@@ -174,6 +174,16 @@ describe('cachedPosts', () => {
       expect((await after(good, next)).served).toEqual(next);
     });
 
+    it("keeps the new thread when only last month's baseline is left", async () => {
+      const jan = { ...item('hn', 1, 6 * 24 * 60), where: 'HN Who is hiring (Jan)' };
+      const feb = (n: number) => ({ ...item('hn', n, 70), where: 'HN Who is hiring (Feb)' });
+      const next = built([jan], { hn: '503' }, 0);
+      next.sources[0]!.fetched_at = at(300);
+      const { served } = await after(built([feb(2), feb(3)], {}, 60), next);
+      expect(served.items.map((i) => i.id)).toEqual(['hn:2', 'hn:3']);
+      expect(served.sources[0]).toMatchObject({ error: '503', count: 2, fetched_at: at(60) });
+    });
+
     it('answers before the page gives up', () => {
       const page = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
       const limit = /AbortSignal\.timeout\?*\.?\((\d+)_000\)/.exec(page)?.[1];

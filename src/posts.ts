@@ -81,12 +81,16 @@ export async function buildPosts(
 
 /** `body` with the rows `lastGood` has for the given sources, their counts, and when those rows are from. Errors stay. */
 export function withLastGood(body: PostsBody, lastGood: PostsBody, ids: readonly SourceId[]): PostsBody {
-  // `where` names the thread: once a new one has rows, last month's stay out, as in any other build.
-  const live = new Map(body.items.map((item) => [item.source, item.where]));
-  const kept = lastGood.items.filter((item) => ids.includes(item.source) && (live.get(item.source) ?? item.where) === item.where);
+  // `where` names the hn thread. Only one is listed: the one in the list with the newer hn data.
+  const at = (list: PostsBody) => list.sources.find((s) => s.id === 'hn')?.fetched_at ?? '';
+  const [newer, older] = at(lastGood) > at(body) ? [lastGood, body] : [body, lastGood];
+  const thread = [...newer.items, ...older.items].find((item) => item.source === 'hn')?.where;
+  const current = (item: Item) => item.source !== 'hn' || item.where === thread;
+  const kept = lastGood.items.filter((item) => ids.includes(item.source) && current(item));
   if (kept.length === 0) return body;
   // Already gated when first built: only the window, order and cap apply now.
-  const items = select([...body.items, ...kept].map((item) => ({ ...item, body: '', pregated: true })), new Date(body.generated));
+  const live = ids.includes('hn') ? body.items.filter(current) : body.items;
+  const items = select([...live, ...kept].map((item) => ({ ...item, body: '', pregated: true })), new Date(body.generated));
   const sources = body.sources.map((s) => {
     const count = items.filter((item) => item.source === s.id).length;
     const from = lastGood.sources.find((g) => g.id === s.id)?.fetched_at;
