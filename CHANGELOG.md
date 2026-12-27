@@ -8,6 +8,10 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
 
+### Fixed
+
+- A slow or failed Hacker News lookup gets more time, then keeps the last good rows on the page
+
 ## [0.1.0] - 2026-10-11
 
 First release, live at https://firsthour.1mb.dev.

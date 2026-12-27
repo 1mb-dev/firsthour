@@ -5,7 +5,7 @@ import { cachedPosts, type PostsCache } from '../src/cache.ts';
 import { buildPosts, type PostsBody, type SourceStatus } from '../src/posts.ts';
 import { BASELINE_KEY, buildBaseline, pickThreads, topLevelComments } from '../src/sources/hn.ts';
 import { ADAPTERS } from '../src/sources/index.ts';
-import type { Deps } from '../src/types.ts';
+import type { Deps, Item } from '../src/types.ts';
 import { fixture, META, NOW } from './helpers.ts';
 
 const ORIGIN = 'https://firsthour.1mb.dev';
@@ -88,7 +88,7 @@ describe('cachedPosts', () => {
     const served = await serve(cache, failed);
     expect(served.body.stale).toBe(true);
     expect(served.body.items[0]?.title).toBe('good');
-    expect(served.body.sources).toEqual(failed.sources);
+    expect(served.body.sources.map((x) => [x.id, x.ok, x.error, x.count])).toEqual([['hn', false, '503', 0], ['yc', false, 'timeout', 0], ['boards', false, 'stale', 1]]);
     expect(store.has(`${ORIGIN}/__cache/posts/fresh`)).toBe(false);
   });
 
@@ -98,6 +98,72 @@ describe('cachedPosts', () => {
     const served = await serve(cache, failed);
     expect(served.body).toEqual(failed);
     expect(store.size).toBe(0);
+  });
+
+  describe('when a live source fails and others answer', () => {
+    const at = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
+    const item = (source: SourceStatus['id'], n: number, minutes: number): Item => ({
+      id: `${source}:${n}`, source, where: 'w', title: `T${n}`, posted_at: at(minutes), url: `https://example.org/${n}`,
+    });
+    /** Rows per source, with the failed ones' error codes. */
+    function built(items: Item[], errors: Partial<Record<SourceStatus['id'], string>>, minutes: number): PostsBody {
+      const ids = ['hn', 'yc', 'boards'] as const;
+      return {
+        generated: at(minutes),
+        stale: false,
+        sources: ids.map((id) => ({ id, ok: !errors[id], fetched_at: at(minutes), error: errors[id] ?? null, count: items.filter((i) => i.source === id).length })),
+        next_thread: '2026-11-02T16:00:00.000Z',
+        items,
+      };
+    }
+    async function after(good: PostsBody, next: PostsBody) {
+      const { cache, store } = memoryCache();
+      await serve(cache, good);
+      const lastGood = await store.get(`${ORIGIN}/__cache/posts/last-good`)!.clone().json();
+      store.delete(`${ORIGIN}/__cache/posts/fresh`);
+      const { body: served } = await serve(cache, next);
+      expect(await store.get(`${ORIGIN}/__cache/posts/last-good`)!.clone().json()).toEqual(lastGood);
+      return { served, maxAge: store.get(`${ORIGIN}/__cache/posts/fresh`)?.headers.get('cache-control') };
+    }
+    const good = built([item('hn', 1, 70), item('yc', 1, 80), item('boards', 1, 90)], {}, 60);
+
+    it.each(['timeout', 'network', '429', '503'])('keeps its last good rows on %s, with the error and when they are from', async (error) => {
+      const { served } = await after(good, built([item('boards', 2, 5)], { hn: error, yc: error }, 0));
+      expect(served.stale).toBe(false);
+      expect(served.items.map((i) => i.id)).toEqual(['boards:2', 'hn:1', 'yc:1']);
+      expect(served.sources[0]).toEqual({ id: 'hn', ok: false, error, count: 1, fetched_at: at(60) });
+      expect(served.sources[2]).toMatchObject({ id: 'boards', ok: true, count: 1, fetched_at: at(0) });
+    });
+
+    it('adds them beside rows the source still has, without repeats', async () => {
+      const { served } = await after(good, built([item('hn', 1, 70), item('hn', 2, 65), item('boards', 2, 5)], { hn: 'timeout' }, 0));
+      expect(served.items.filter((i) => i.source === 'hn').map((i) => i.id)).toEqual(['hn:2', 'hn:1']);
+      expect(served.sources[0]).toMatchObject({ count: 2, fetched_at: at(0) });
+    });
+
+    it('never brings back boards rows, nor rows past the window', async () => {
+      const old = built([item('hn', 1, 7 * 24 * 60 - 30), item('boards', 1, 90)], {}, 60);
+      const { served } = await after(old, built([item('yc', 2, 5)], { hn: 'timeout', boards: 'stale' }, -60));
+      expect(served.items.map((i) => i.id)).toEqual(['yc:2']);
+    });
+
+    it('leaves a source that answered with a problem as it is', async () => {
+      const next = built([item('boards', 2, 5)], { hn: 'no baseline', yc: 'schema' }, 0);
+      expect((await after(good, next)).served).toEqual(next);
+    });
+
+    it('retries hn after a minute, the rest after five', async () => {
+      expect((await after(good, built([item('boards', 2, 5)], { hn: 'timeout' }, 0))).maxAge).toBe('max-age=60');
+      expect((await after(good, built([item('boards', 2, 5)], { yc: 'timeout' }, 0))).maxAge).toBe('max-age=300');
+    });
+
+    it('drops rows past the window from the copy that stands in for everything', async () => {
+      const old = built([item('hn', 1, 7 * 24 * 60 - 30), item('hn', 2, 90)], {}, 60);
+      const { served } = await after(old, built([], { hn: 'timeout', yc: 'timeout', boards: 'stale' }, -60));
+      expect(served).toMatchObject({ stale: true, generated: at(60) });
+      expect(served.items.map((i) => i.id)).toEqual(['hn:2']);
+      expect(served.sources.map((x) => x.count)).toEqual([1, 0, 0]);
+    });
   });
 
   it('keys entries on the request origin', async () => {
