@@ -1,5 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const workflow = (name: string) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8');
 const group = (text: string) => /^concurrency:\n {2}group: (\S+)\n {2}cancel-in-progress: (\S+)$/m.exec(text)?.slice(1);
@@ -12,15 +15,72 @@ describe('snapshot chain', () => {
     expect(group(workflow('snapshots.yml'))).toEqual(['snapshots', 'false']);
   });
 
-  it('gives its token nothing but starting workflows, and runs no code beside it', () => {
+  it('gives its token the Actions scope alone, and runs no other code beside it', () => {
     expect(chain).toMatch(/^permissions: \{\}$/m);
     expect(chain.match(/^ +[a-z-]+: (?:read|write)$/gm)).toEqual(['      actions: write']);
     expect(chain).not.toContain('uses:');
   });
 
-  it('is off unless switched on, and never restarts itself without the timer', () => {
+  it('is off unless switched on, and waits on the timer environment', () => {
     expect(chain).toContain("if: vars.SNAPSHOT_CHAIN == 'on'");
     expect(chain).toMatch(/environment:\n +name: snapshot-timer\n/);
-    expect(chain).toMatch(/name: Start the next link\n +if: \$\{\{ !cancelled\(\) && steps\.timer\.outcome == 'success' \}\}/);
+  });
+
+  describe('its script, against a stand-in for gh', () => {
+    const script = chain.slice(chain.indexOf('run: |\n') + 7).replace(/^ {10}/gm, '');
+    let dir = '';
+    beforeAll(() => {
+      dir = mkdtempSync(join(tmpdir(), 'chain-'));
+      // Answers by URL with the value the real --jq would print. FAIL lists "<name>:<times>" to fail first.
+      writeFileSync(join(dir, 'gh'), `#!/bin/bash
+case "$*" in
+  *POST*snapshots.yml*) name=start ;; *POST*chain.yml*) name=next ;;
+  */actions/runs/*) name=waited ;; *snapshots.yml/runs*) name=recent ;; *chain.yml/runs*) name=waiting ;;
+esac
+echo "$name" >> "$DIR/calls"
+times=$(sed -n "s/.*$name:\\([0-9]*\\).*/\\1/p" <<< "$FAIL")
+if [ "$(grep -c "^$name$" "$DIR/calls")" -le "\${times:-0}" ]; then echo '{"message":"Bad gateway"}'; exit 1; fi
+case "$name" in start | next) ;; *) echo "\${!name}" ;; esac
+`);
+      writeFileSync(join(dir, 'sleep'), '#!/bin/bash\n');
+      for (const f of ['gh', 'sleep']) chmodSync(join(dir, f), 0o755);
+    });
+    afterAll(() => rmSync(dir, { recursive: true }));
+
+    /** What got started, and whether the run is green. */
+    function run(env: { waited?: string; recent?: string; waiting?: string; FAIL?: string } = {}) {
+      writeFileSync(join(dir, 'calls'), '');
+      const { status } = spawnSync('bash', ['-e', '-c', script], {
+        env: { waited: '121', recent: '0', waiting: '0', FAIL: '', ...env, DIR: dir, PATH: `${dir}:${process.env.PATH}`, API: 'repos/o/r', GITHUB_RUN_ID: '5' },
+      });
+      const calls = readFileSync(join(dir, 'calls'), 'utf8').split('\n');
+      return { started: ['start', 'next'].filter((c) => calls.includes(c)), ok: status === 0 };
+    }
+
+    it('starts Snapshots and the next link', () => {
+      expect(run()).toEqual({ started: ['start', 'next'], ok: true });
+      expect(run({ waited: '60' })).toEqual({ started: ['start', 'next'], ok: true });
+    });
+
+    it.each(['0', '59', 'null', ''])('starts nothing after a wait of "%s" minutes', (waited) => {
+      expect(run({ waited })).toEqual({ started: [], ok: false });
+    });
+
+    it('skips what is already there', () => {
+      expect(run({ recent: '1' })).toEqual({ started: ['next'], ok: true });
+      expect(run({ waiting: '1' })).toEqual({ started: ['start'], ok: true });
+    });
+
+    it('rides out failing calls', () => {
+      expect(run({ FAIL: 'waited:2 recent:2 start:2 waiting:2 next:2' })).toEqual({ started: ['start', 'next'], ok: true });
+    });
+
+    it('goes on to the next link when Snapshots will not start, and says so', () => {
+      expect(run({ FAIL: 'recent:3 start:3' })).toEqual({ started: ['start', 'next'], ok: false });
+    });
+
+    it('starts the next link when it cannot tell whether one is waiting', () => {
+      expect(run({ FAIL: 'waiting:3' })).toEqual({ started: ['start', 'next'], ok: true });
+    });
   });
 });
