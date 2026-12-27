@@ -7,11 +7,11 @@ All notable changes to this project are documented here. Format follows [Keep a 
 ### Changed
 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
+- An open tab refreshes when you come back to it, and every five minutes while visible
 
 ### Fixed
 
-- An open tab refreshes when you come back to it, and every five minutes while visible
-- Typing in the filter no longer rebuilds the status line, which screen readers could read out again
+- Typing in the filter no longer rebuilds the status line
 
 ## [0.1.0] - 2026-10-11
 

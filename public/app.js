@@ -181,7 +181,7 @@ async function load(background = false) {
     list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
   }
   try {
-    const response = await fetch('/api/posts', { headers: { accept: 'application/json' } });
+    const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(`HTTP ${response.status}`);
     const body = /** @type {Posts} */ (await response.json());
     // Not seen yet: the refresh on coming back shows it.
@@ -193,7 +193,7 @@ async function load(background = false) {
     render(changed);
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
-    if (background && posts) {
+    if (background) {
       render();
     } else {
       posts = null;
