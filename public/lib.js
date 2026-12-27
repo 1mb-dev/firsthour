@@ -72,7 +72,7 @@ export function parseFilter(q) {
   // A space is enough before a sign, but not before a bare number: "utc -5" is one term. A sign at the end is a term still being typed.
   const terms = q
     .replace(/\s+/g, ' ')
-    .split(/,| (?=[-+](?!\d[\d:.]*(?:[ ,]|$))(?:\S| ?$))/)
+    .split(/,| (?=[-+](?!\d[\d:./+-]*(?:[ ,]|$))(?:\S| ?$))/)
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
   const signed = (/** @type {string} */ sign) => terms.filter((t) => t.startsWith(sign)).map((t) => t.slice(1).trim()).filter(Boolean);
