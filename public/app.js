@@ -200,6 +200,8 @@ async function load(background = false) {
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
     if (quiet) {
+      // Like an answer: a hidden tab refreshes again on coming back.
+      if (document.visibilityState === 'hidden') return;
       failed = true;
       render();
     } else {

@@ -232,13 +232,13 @@ export function sourceLabel(item) {
 
 const NAMES = { hn: 'HN', yc: 'HN jobs', boards: 'Boards' };
 
-/** @param {Status} s @param {(iso: string) => string} when */
-function statusText(s, when) {
+/** @param {Status} s @param {string} generated @param {(iso: string) => string} when */
+function statusText(s, generated, when) {
   const name = NAMES[/** @type {keyof typeof NAMES} */ (s.id)] ?? s.id;
   if (s.ok) return `${name} ok`;
   if (s.error === 'stale') return `${name} stale since ${when(s.fetched_at)}`;
-  // It failed, but earlier rows are still listed.
-  if (s.count > 0) return `${name} incomplete (${s.error}), from ${when(s.fetched_at)}`;
+  // It failed, but some rows are listed: earlier ones, or what this fetch did get.
+  if (s.count > 0) return `${name} incomplete (${s.error})${s.fetched_at === generated ? '' : `, from ${when(s.fetched_at)}`}`;
   return `${name} unavailable (${s.error})`;
 }
 
@@ -247,8 +247,8 @@ function statusText(s, when) {
  * @param {Posts} posts @param {boolean} failed @param {(iso: string) => string} when a date and time: any of these can be from another day
  */
 export function statusItems(posts, failed, when) {
-  if (failed) return [{ text: `Could not refresh. Showing the list from ${when(posts.generated)}`, warn: true }];
-  return posts.sources.map((s) => ({ text: statusText(s, when), warn: !s.ok }));
+  if (failed) return [{ text: `Could not refresh.${posts.items.length ? ` Showing the list from ${when(posts.generated)}` : ''}`, warn: true }];
+  return posts.sources.map((s) => ({ text: statusText(s, posts.generated, when), warn: !s.ok }));
 }
 
 /**

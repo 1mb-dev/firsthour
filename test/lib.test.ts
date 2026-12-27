@@ -224,6 +224,15 @@ describe('status', () => {
     ]);
   });
 
+  it('gives no date to rows fetched just now, or the line would change on every refresh', () => {
+    const p = posts([source('hn', 'truncated', 3)]);
+    expect(statusItems({ ...p, generated: at }, false, when)).toEqual([{ text: 'HN incomplete (truncated)', warn: true }]);
+  });
+
+  it('points to no list when a refresh failed and none is shown', () => {
+    expect(statusItems(posts([source('hn', '503')], []), true, when)).toEqual([{ text: 'Could not refresh.', warn: true }]);
+  });
+
   describe('accept', () => {
     const had = posts([source('hn', null, 1)]);
     const next = { ...posts([source('hn', null, 1)], [item('b', 0)]), generated: '2026-10-07T15:35:00Z' };

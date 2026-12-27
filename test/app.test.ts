@@ -27,7 +27,7 @@ describe('refresh on return', () => {
   });
 
   it('keeps what is on the page when a background refresh fails', () => {
-    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(quiet\) \{\s+failed = true;\s+render\(\);/);
+    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(quiet\) \{\s+\/\/[^\n]+\s+if \(document\.visibilityState === 'hidden'\) return;\s+failed = true;\s+render\(\);/);
     expect(source).toMatch(/posts = next;\s+failed = false;/);
   });
 });
