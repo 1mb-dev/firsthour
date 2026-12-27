@@ -54,12 +54,12 @@ function passesPostingGate(c: Candidate): boolean {
   return c.source !== 'hn' || isPostingShape(c.title);
 }
 
-/** Gates, window, sort, cap. Input order is source order, which breaks ties. */
 /** Board text the page can show as a link by itself: something to read, and no address to mistake for the link's own. */
 function isLinkText(place: string): boolean {
   return /[\p{L}\p{N}]/u.test(place) && !/https?:|www\./i.test(place);
 }
 
+/** Gates, window, sort, cap. Input order is source order, which breaks ties. */
 export function select(candidates: readonly Candidate[], now: Date): Item[] {
   const t = now.getTime();
   const seen = new Set<string>();
