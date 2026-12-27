@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Board } from '../src/boards/discover.ts';
 import { buildSnapshot, SNAPSHOT_KEY } from '../src/boards/snapshot.ts';
 import { cachedPosts, type PostsCache } from '../src/cache.ts';
-import { buildPosts, type PostsBody, type SourceStatus } from '../src/posts.ts';
+import { buildPosts, SOURCE_TIMEOUT_MS, type PostsBody, type SourceStatus } from '../src/posts.ts';
 import { BASELINE_KEY, buildBaseline, pickThreads, topLevelComments } from '../src/sources/hn.ts';
 import { ADAPTERS } from '../src/sources/index.ts';
 import type { Deps, Item } from '../src/types.ts';
@@ -141,6 +142,27 @@ describe('cachedPosts', () => {
       expect(served.sources[0]).toMatchObject({ count: 2, fetched_at: at(0) });
     });
 
+    it('lets the live copy of a row win', async () => {
+      const live = { ...item('hn', 1, 70), title: 'Edited' };
+      const { served } = await after(good, built([live], { hn: 'timeout' }, 0));
+      expect(served.items.filter((i) => i.source === 'hn')).toEqual([live]);
+    });
+
+    it('dates the rows by last good when the source has only older ones', async () => {
+      const next = built([item('hn', 3, 600)], { hn: 'timeout' }, 0);
+      next.sources[0]!.fetched_at = at(300);
+      const { served } = await after(good, next);
+      expect(served.sources[0]).toMatchObject({ count: 2, fetched_at: at(60) });
+    });
+
+    it("leaves last month's thread out once the new one has rows", async () => {
+      const old = built([{ ...item('hn', 1, 70), where: 'HN Who is hiring (Dec)' }, item('yc', 1, 80)], {}, 60);
+      const next = built([{ ...item('hn', 2, 5), where: 'HN Who is hiring (Jan)' }], { hn: 'timeout', yc: 'timeout' }, 0);
+      const { served } = await after(old, next);
+      expect(served.items.map((i) => i.id)).toEqual(['hn:2', 'yc:1']);
+      expect(served.sources[0]).toMatchObject({ count: 1, fetched_at: at(0) });
+    });
+
     it('never brings back boards rows, nor rows past the window', async () => {
       const old = built([item('hn', 1, 7 * 24 * 60 - 30), item('boards', 1, 90)], {}, 60);
       const { served } = await after(old, built([item('yc', 2, 5)], { hn: 'timeout', boards: 'stale' }, -60));
@@ -150,6 +172,12 @@ describe('cachedPosts', () => {
     it('leaves a source that answered with a problem as it is', async () => {
       const next = built([item('boards', 2, 5)], { hn: 'no baseline', yc: 'schema' }, 0);
       expect((await after(good, next)).served).toEqual(next);
+    });
+
+    it('answers before the page gives up', () => {
+      const page = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+      const limit = /AbortSignal\.timeout\?*\.?\((\d+)_000\)/.exec(page)?.[1];
+      expect(SOURCE_TIMEOUT_MS).toBeLessThanOrEqual((Number(limit ?? 15) - 5) * 1000);
     });
 
     it('retries hn after a minute, the rest after five', async () => {

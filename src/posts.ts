@@ -81,7 +81,9 @@ export async function buildPosts(
 
 /** `body` with the rows `lastGood` has for the given sources, their counts, and when those rows are from. Errors stay. */
 export function withLastGood(body: PostsBody, lastGood: PostsBody, ids: readonly SourceId[]): PostsBody {
-  const kept = lastGood.items.filter((item) => ids.includes(item.source));
+  // `where` names the thread: once a new one has rows, last month's stay out, as in any other build.
+  const live = new Map(body.items.map((item) => [item.source, item.where]));
+  const kept = lastGood.items.filter((item) => ids.includes(item.source) && (live.get(item.source) ?? item.where) === item.where);
   if (kept.length === 0) return body;
   // Already gated when first built: only the window, order and cap apply now.
   const items = select([...body.items, ...kept].map((item) => ({ ...item, body: '', pregated: true })), new Date(body.generated));
