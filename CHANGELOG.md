@@ -10,6 +10,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 - The filter treats US and United States, UK and United Kingdom, EU and European Union, and UAE and United Arab Emirates as the same
 - Snapshot runs start one another about every 2 hours; the GitHub schedule is the backup
 - An open tab refreshes when you come back to it, and every five minutes while visible
+- The filter takes `+term` for words a row must have, and a space is enough before `+` or `-`
 
 ### Fixed
 

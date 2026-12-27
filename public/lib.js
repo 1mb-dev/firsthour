@@ -5,7 +5,7 @@
  * @typedef {{ id: string, source: 'hn' | 'yc' | 'boards', where: string, title: string, posted_at: string, url: string }} Item
  * @typedef {{ id: string, ok: boolean, fetched_at: string, error: string | null, count: number }} Status
  * @typedef {{ generated: string, stale: boolean, sources: Status[], next_thread: string, items: Item[] }} Posts
- * @typedef {{ include: string[], exclude: string[] }} Filter
+ * @typedef {{ include: string[], require: string[], exclude: string[] }} Filter any of include, all of require, none of exclude
  * @typedef {{ ids: Set<string>, read: Set<string>, at: string }} Seen ids listed last visit (arrival); read: rows that were on screen
  * @typedef {'auto' | 'light' | 'dark'} Theme
  */
@@ -46,19 +46,19 @@ export function group(items, now) {
 
 /** @param {string} q @returns {Filter} */
 export function parseFilter(q) {
+  // A space is enough before a sign, but not before a bare number: "utc -5" is one term. A sign at the end is a term still being typed.
   const terms = q
-    .split(',')
+    .replace(/\s+/g, ' ')
+    .split(/,| (?=[-+](?!\d[\d:./+-]*(?:[ ,]|$))(?:\S| ?$))/)
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
-  return {
-    include: terms.filter((t) => !t.startsWith('-')),
-    exclude: terms.filter((t) => t.startsWith('-')).map((t) => t.slice(1).trim()).filter(Boolean),
-  };
+  const signed = (/** @type {string} */ sign) => terms.filter((t) => t.startsWith(sign)).map((t) => t.slice(1).trim()).filter(Boolean);
+  return { include: terms.filter((t) => !/^[-+]/.test(t)), require: signed('+'), exclude: signed('-') };
 }
 
 /** @param {Filter} f */
 export function isActive(f) {
-  return f.include.length > 0 || f.exclude.length > 0;
+  return f.include.length > 0 || f.require.length > 0 || f.exclude.length > 0;
 }
 
 /**
@@ -100,7 +100,7 @@ export function matches(item, f) {
     // No plural for a place: "us" would match "uses". And only a typed "us" matches the pronoun.
     return forms.some((form) => (form === 'us' && t !== 'us' ? /(?:^|[^A-Za-z0-9])US(?![A-Za-z0-9])/.test(text) : hasWord(haystack, form, false)));
   };
-  if (f.exclude.some(hit)) return false;
+  if (f.exclude.some(hit) || !f.require.every(hit)) return false;
   return f.include.length === 0 || f.include.some(hit);
 }
 

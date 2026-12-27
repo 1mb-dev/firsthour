@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { accept, age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS } from '../public/lib.js';
+import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -40,7 +40,37 @@ describe('group', () => {
 
 describe('filter', () => {
   it('parses includes and excludes, ignoring blanks and case', () => {
-    expect(parseFilter(' Go, backend ,, -Onsite, - ')).toEqual({ include: ['go', 'backend'], exclude: ['onsite'] });
+    expect(parseFilter(' Go, backend ,, -Onsite, - ')).toEqual({ include: ['go', 'backend'], require: [], exclude: ['onsite'] });
+    expect(parseFilter('Go, + Senior, +')).toEqual({ include: ['go'], require: ['senior'], exclude: [] });
+  });
+
+  it.each([
+    ['go +senior -onsite', { include: ['go'], require: ['senior'], exclude: ['onsite'] }],
+    ['+united states -new york', { include: [], require: ['united states'], exclude: ['new york'] }],
+    ['engineer - backend, full-stack, c++', { include: ['engineer - backend', 'full-stack', 'c++'], require: [], exclude: [] }],
+    ['utc -5, utc +2', { include: ['utc -5', 'utc +2'], require: [], exclude: [] }],
+    ['utc -5/+2', { include: ['utc -5/+2'], require: [], exclude: [] }],
+    ['utc -5:30 -onsite', { include: ['utc -5:30'], require: [], exclude: ['onsite'] }],
+    ['go -3d +2nd  shift', { include: ['go'], require: ['2nd shift'], exclude: ['3d'] }],
+    ['engineer - ', { include: ['engineer'], require: [], exclude: [] }],
+    ['engineer -', { include: ['engineer'], require: [], exclude: [] }],
+    ['engineer +', { include: ['engineer'], require: [], exclude: [] }],
+  ])('starts a new term at a + or - that follows a space: %s', (q, expected) => {
+    expect(parseFilter(q)).toEqual(expected);
+  });
+
+  it('takes a huge paste of spaces in stride', () => {
+    const start = performance.now();
+    parseFilter(`go${' '.repeat(50_000)}x`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('needs every + term, and any of the plain ones', () => {
+    const senior = item('1', 0, 'Acme | Senior Go Engineer | Remote (US)');
+    const f = (q: string) => matches(senior, parseFilter(q));
+    expect([f('+senior'), f('+senior, +us'), f('+senior, go, rust'), f('+united states')]).toEqual([true, true, true, true]);
+    expect([f('+senior, +rust'), f('go, +rust'), f('+senior, rust'), f('+senior, -us')]).toEqual([false, false, false, false]);
+    expect([isActive(parseFilter('+senior')), isActive(parseFilter('+'))]).toEqual([true, false]);
   });
 
   it('matches whole words in company or role, any include, no exclude', () => {
