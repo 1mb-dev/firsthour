@@ -12,3 +12,11 @@ describe('row link', () => {
     expect(row).toContain("rel: 'noopener'");
   });
 });
+
+describe('older browsers', () => {
+  it('uses no lookbehind, which stops the page from loading in Safari before 16.4', () => {
+    for (const file of ['app.js', 'lib.js', 'theme.js']) {
+      expect(readFileSync(new URL(`../public/${file}`, import.meta.url), 'utf8')).not.toMatch(/\(\?<[!=]/);
+    }
+  });
+});
