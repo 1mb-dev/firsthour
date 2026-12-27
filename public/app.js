@@ -35,7 +35,7 @@ let posts = null;
 let shown = [];
 /** Ids listed at any time during this visit. @type {Set<string>} */
 const everShown = new Set();
-/** @type {ReturnType<typeof setTimeout> | undefined} */
+/** Set while the filter is being typed. @type {ReturnType<typeof setTimeout> | undefined} */
 let settled;
 let loading = false;
 /** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
@@ -198,7 +198,7 @@ async function load(background = false) {
     const body = /** @type {Posts} */ (await response.json());
     const next = accept(posts, body, quiet, document.visibilityState === 'hidden');
     if (!next) return;
-    remember();
+    if (!settled) remember();
     posts = next;
     failed = false;
     render();
@@ -224,6 +224,8 @@ async function load(background = false) {
 }
 
 function onFilter() {
+  // The list as it stood before the first key.
+  if (!settled) remember();
   const url = new URL(location.href);
   if (input.value.trim()) url.searchParams.set('q', input.value);
   else url.searchParams.delete('q');
@@ -231,7 +233,10 @@ function onFilter() {
   renderList();
   // Not on each key: a filter emptied to type another shows every row for a moment.
   clearTimeout(settled);
-  settled = setTimeout(remember, 1000);
+  settled = setTimeout(() => {
+    settled = undefined;
+    remember();
+  }, 1000);
 }
 
 /** A first visit counts what its filter hid, too: none of it is new later. */
@@ -242,8 +247,10 @@ function remember() {
 function markSeen() {
   if (!posts) return;
   remember();
+  // Nothing was listed, as in an outage: still a first visit next time.
+  if (!seen && everShown.size === 0) return;
   const at = new Date();
-  const next = nextSeen(seen, posts.items.map((item) => item.id), everShown, viewed);
+  const next = nextSeen(seen, posts.items.map((item) => item.id), everShown, [...viewed].filter((id) => everShown.has(id)));
   saveSeen(storage(), next, at, seen);
   left = rememberSeen(next, at);
 }
