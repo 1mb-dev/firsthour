@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-30
+## [0.2.0] - 2026-12-27
 
 ### Added
 
