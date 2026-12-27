@@ -1,0 +1,73 @@
+name: Snapshot chain
+
+# GitHub skips scheduled runs, for most of a day at worst (22h in 2026-12). This workflow waits out a
+# timer, starts Snapshots, then starts itself again. The timer is the 120-minute wait on the
+# `snapshot-timer` environment, so no runner is held. To stop: set the repository variable
+# SNAPSHOT_CHAIN to anything but `on`, then cancel the waiting run. Keep the environment: GitHub
+# recreates a missing one without its timer.
+on:
+  schedule:
+    # Restarts a chain that broke. Beside a live one, this run queues and becomes its next link.
+    - cron: '37 */3 * * *'
+  # Keep inputs empty: nothing is interpolated into the run.
+  workflow_dispatch:
+
+# Its own group, never `snapshots`: a waiting run must not hold up a snapshot. Never cancel: a restart
+# would reset the timer.
+concurrency:
+  group: snapshots-chain
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  link:
+    if: vars.SNAPSHOT_CHAIN == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No checkout: this token can start and cancel workflows, so nothing from outside runs beside it.
+    permissions:
+      actions: write
+    environment:
+      name: snapshot-timer
+      deployment: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      API: repos/${{ github.repository }}
+    steps:
+      - name: Start Snapshots and the next link
+        run: |
+          # gh prints an error's body too, so only a call that worked is passed on.
+          api() {
+            for pause in 10 30 0; do
+              if out=$(timeout 20 gh api "$@"); then echo "$out"; return 0; fi
+              sleep "$pause"
+            done
+            return 1
+          }
+
+          # Without its wait the chain would restart itself nonstop, so check that this run did wait.
+          waited=$(api "$API/actions/runs/$GITHUB_RUN_ID" --jq '(now - (.created_at | fromdateiso8601)) / 60 | floor')
+          if ! [ "$waited" -ge 60 ]; then
+            echo "::error::Waited $waited minutes, not 60 or more: the snapshot-timer environment has no wait timer, or someone skipped it."
+            exit 1
+          fi
+
+          # A failure here turns the run red, but must not end the chain.
+          failed=0
+          recent=$(api "$API/actions/workflows/snapshots.yml/runs?per_page=5" --jq '[.workflow_runs[] | select(now - (.created_at | fromdateiso8601) < 1800)] | length') || recent=0
+          if [ "$recent" -gt 0 ]; then
+            echo "Snapshots already ran in the last 30 minutes."
+          else
+            api -X POST "$API/actions/workflows/snapshots.yml/dispatches" -f ref=main || failed=1
+          fi
+
+          # Two links finishing together must not each leave it to the other, so running ones do not count.
+          # Nor does this run, which the list can still show as waiting.
+          waiting=$(api "$API/actions/workflows/chain.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.id != '"$GITHUB_RUN_ID"' and .status != "completed" and .status != "in_progress")] | length') || waiting=0
+          if [ "$waiting" -gt 0 ]; then
+            echo "Another link is already waiting."
+          else
+            api -X POST "$API/actions/workflows/chain.yml/dispatches" -f ref=main
+          fi
+          exit "$failed"
