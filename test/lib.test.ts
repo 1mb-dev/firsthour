@@ -49,6 +49,7 @@ describe('filter', () => {
     ['+united states -new york', { include: [], require: ['united states'], exclude: ['new york'] }],
     ['engineer - backend, full-stack, c++', { include: ['engineer - backend', 'full-stack', 'c++'], require: [], exclude: [] }],
     ['utc -5, utc +2', { include: ['utc -5', 'utc +2'], require: [], exclude: [] }],
+    ['utc -5/+2', { include: ['utc -5/+2'], require: [], exclude: [] }],
     ['utc -5:30 -onsite', { include: ['utc -5:30'], require: [], exclude: ['onsite'] }],
     ['go -3d +2nd  shift', { include: ['go'], require: ['2nd shift'], exclude: ['3d'] }],
     ['engineer - ', { include: ['engineer'], require: [], exclude: [] }],
