@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, saveSeen, saveTheme, sourceLabel, statusText } from '../public/lib.js';
+import { age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusText, VISIT_GAP_MS } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -71,6 +71,50 @@ describe('filter', () => {
     expect(matches(item('2', 0, 'Acme | Node.js | Remote'), parseFilter('node.js'))).toBe(true);
   });
 
+  it('treats common place names and their short forms as the same', () => {
+    const us = item('1', 0, 'Acme | Engineer | Remote (United States)');
+    const usShort = item('2', 0, 'Acme | Engineer | Remote (US)');
+    const uk = item('3', 0, 'Acme | Engineer | London, United Kingdom');
+    const ukShort = item('4', 0, 'Acme | Engineer | London, UK');
+    expect(matches(us, parseFilter('us'))).toBe(true);
+    expect(matches(usShort, parseFilter('usa'))).toBe(true);
+    expect(matches(usShort, parseFilter('united states'))).toBe(true);
+    expect(matches(us, parseFilter('-us'))).toBe(false);
+    expect(matches(usShort, parseFilter('-us'))).toBe(false);
+    expect(matches(uk, parseFilter('-uk'))).toBe(false);
+    expect(matches(ukShort, parseFilter('-uk'))).toBe(false);
+    expect(matches(ukShort, parseFilter('united kingdom'))).toBe(true);
+    expect(matches(uk, parseFilter('uk'))).toBe(true);
+    expect(matches(item('5', 0, 'Acme | Engineer | Remote (U.S.)'), parseFilter('united states'))).toBe(true);
+    expect(matches(item('6', 0, 'Acme | Engineer | Remote (U.S)'), parseFilter('us'))).toBe(true);
+    expect(matches(item('7', 0, 'Acme | Engineer | Remote (U.S.A)'), parseFilter('united states'))).toBe(true);
+    expect(matches(item('8', 0, 'Acme | Engineer | London (U.K.)'), parseFilter('-uk'))).toBe(false);
+    expect(matches(item('9', 0, 'Acme | Engineer | Remote (UAE)'), parseFilter('united arab emirates'))).toBe(true);
+    expect(matches(item('10', 0, 'Acme | User Researcher | Remote'), parseFilter('us'))).toBe(false);
+  });
+
+  it('does not take other words or places for a short form', () => {
+    const uses = item('1', 0, 'Acme | Engineer, uses Rust | Remote (Spain)');
+    for (const term of ['us', 'usa', 'united states']) {
+      expect(matches(uses, parseFilter(term))).toBe(false);
+      expect(matches(uses, parseFilter(`-${term}`))).toBe(true);
+    }
+    expect(matches(item('2', 0, 'Acme | Engineer | Remote (Latin America)'), parseFilter('-us'))).toBe(true);
+    expect(matches(item('3', 0, 'Acme | Engineer | Vancouver, British Columbia'), parseFilter('-uk'))).toBe(true);
+    expect(matches(item('4', 0, 'Acme | Engineer | Remote (Ukraine)'), parseFilter('uk'))).toBe(false);
+    const pronoun = item('5', 0, 'Acme | Join us | Remote (Spain), $150k USD');
+    for (const term of ['usa', 'united states']) {
+      expect(matches(pronoun, parseFilter(term))).toBe(false);
+      expect(matches(pronoun, parseFilter(`-${term}`))).toBe(true);
+    }
+  });
+
+  it('knows the EU and Great Britain by both names', () => {
+    expect(matches(item('1', 0, 'Acme | Engineer | Remote (EU)'), parseFilter('european union'))).toBe(true);
+    expect(matches(item('2', 0, 'Acme | Engineer | Remote (European Union)'), parseFilter('-eu'))).toBe(false);
+    expect(matches(item('3', 0, 'Acme | Engineer | Great Britain'), parseFilter('uk'))).toBe(true);
+  });
+
   it('an empty filter matches everything', () => {
     expect(matches(item('1', 0), parseFilter(''))).toBe(true);
   });
@@ -120,6 +164,33 @@ describe('new since last visit', () => {
     const next = nextSeen(seen, ['old', 'new', 'below', 'hidden'], ['new', 'below'], ['new']);
     expect(next.ids.sort()).toEqual(['below', 'new', 'old']);
     expect(next.read.sort()).toEqual(['new', 'old']);
+  });
+
+  describe('coming back to an open tab', () => {
+    const before = { ids: new Set(['a']), read: new Set<string>(), at: ago(26 * 60 * 60 * 1000) };
+    const left = rememberSeen(nextSeen(before, ['a', 'b'], ['a', 'b'], ['a', 'b']), new Date(NOW));
+
+    it('keeps the marks after a short absence, as when a job was opened', () => {
+      const seen = resume(before, left, NOW + VISIT_GAP_MS - 1, ['a', 'b']);
+      expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true, true]);
+      expect(isRead(item('b', 0), seen)).toBe(false);
+    });
+
+    it('starts a new visit after a long one', () => {
+      const seen = resume(before, left, NOW + VISIT_GAP_MS, ['a', 'b']);
+      expect([isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true]);
+      expect(isRead(item('b', 0), seen)).toBe(true);
+    });
+
+    it('gives a first visit a baseline, with nothing dimmed', () => {
+      const seen = resume(null, left, NOW + 1, ['a', 'b', 'filtered-out']);
+      expect([isNew(item('b', 0), seen), isNew(item('filtered-out', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, false, true]);
+      expect(isRead(item('b', 0), seen)).toBe(false);
+    });
+
+    it('ends a visit after half an hour', () => {
+      expect(VISIT_GAP_MS).toBe(30 * 60_000);
+    });
   });
 
   it('round-trips through storage and survives a throwing setItem', () => {
