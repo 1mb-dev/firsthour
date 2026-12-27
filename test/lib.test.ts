@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusText, VISIT_GAP_MS } from '../public/lib.js';
+import { accept, age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -203,14 +203,50 @@ describe('new since last visit', () => {
 });
 
 describe('status', () => {
-  const time = (iso: string) => iso.slice(11, 16);
+  const when = (iso: string) => iso.slice(0, 16);
+  const at = '2026-10-07T14:02:00Z';
+  const source = (id: string, error: string | null = null, count = 0) => ({ id, ok: error === null, error, count, fetched_at: at });
+  const posts = (sources: ReturnType<typeof source>[], items = [item('a', 0)]) => ({ generated: '2026-10-07T15:30:00Z', stale: false, next_thread: '', sources, items });
 
   it.each([
-    [{ id: 'hn', ok: true, error: null }, 'HN ok'],
-    [{ id: 'yc', ok: false, error: '429' }, 'HN jobs unavailable (429)'],
-    [{ id: 'boards', ok: false, error: 'stale' }, 'Boards stale since 14:02'],
-  ])('%o -> %s', (s, text) => {
-    expect(statusText({ fetched_at: '2026-10-07T14:02:00Z', count: 0, ...s }, time)).toBe(text);
+    [source('hn', null, 3), { text: 'HN ok', warn: false }],
+    [source('yc', '429'), { text: 'HN jobs unavailable (429)', warn: true }],
+    [source('hn', 'timeout', 3), { text: 'HN incomplete (timeout), from 2026-10-07T14:02', warn: true }],
+    [source('hn', 'stale', 3), { text: 'HN stale since 2026-10-07T14:02', warn: true }],
+    [source('boards', 'stale'), { text: 'Boards stale since 2026-10-07T14:02', warn: true }],
+  ])('%o -> %o', (s, expected) => {
+    expect(statusItems(posts([s]), false, when)).toEqual([expected]);
+  });
+
+  it('says only that a refresh failed, never that a source is ok', () => {
+    expect(statusItems(posts([source('hn'), source('yc')]), true, when)).toEqual([
+      { text: 'Could not refresh. Showing the list from 2026-10-07T15:30', warn: true },
+    ]);
+  });
+
+  describe('accept', () => {
+    const had = posts([source('hn', null, 1)]);
+    const next = { ...posts([source('hn', null, 1)], [item('b', 0)]), generated: '2026-10-07T15:35:00Z' };
+    const down = { ...posts([source('hn', '503')], []), generated: '2026-10-07T15:35:00Z' };
+
+    it('takes the new list', () => {
+      expect(accept(had, next, true, false)).toBe(next);
+      expect(accept(null, next, false, true)).toBe(next);
+    });
+
+    it('leaves a hidden tab alone when it refreshed by itself', () => {
+      expect(accept(had, next, true, true)).toBeNull();
+    });
+
+    it('keeps the list, and its time, when a background refresh finds every source down', () => {
+      expect(accept(had, down, true, false)).toEqual({ ...had, stale: true, sources: down.sources });
+    });
+
+    it('shows the outage when there is no list to keep, or the reader asked', () => {
+      expect(accept(null, down, true, false)).toBe(down);
+      expect(accept({ ...had, items: [] }, down, true, false)).toBe(down);
+      expect(accept(had, down, false, false)).toBe(down);
+    });
   });
 
   it('allDown only when every source failed and nothing is left to show', () => {

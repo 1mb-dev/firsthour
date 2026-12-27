@@ -27,6 +27,18 @@ describe('refresh on return', () => {
   });
 
   it('keeps what is on the page when a background refresh fails', () => {
-    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(background\) \{\s+render\(\);/);
+    expect(source).toMatch(/catch \(error\) \{[^{}]+if \(background\) \{\s+failed = true;\s+render\(\);/);
+    expect(source).toMatch(/posts = next;\s+failed = false;/);
+  });
+});
+
+describe('status line', () => {
+  const page = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+
+  it('speaks up only when its words change, and never for the time of an update', () => {
+    expect(source).toMatch(/if \(status\.textContent !== \w+\.map\([^;]+?\.join\(''\)\) status\.replaceChildren\(/);
+    expect(page).toMatch(/<p id="status"[^>]* aria-live="polite"><\/p>/);
+    expect(page).toMatch(/<p id="updated"><\/p>/);
+    expect(source).toContain('updated.textContent =');
   });
 });
