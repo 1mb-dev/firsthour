@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { accept, age, allDown, countRows, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS, withoutPlace } from '../public/lib.js';
+import { accept, age, allDown, countRows, emptyText, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS, withoutPlace } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -330,8 +330,8 @@ describe('status', () => {
 
   it.each([
     [source('hn', null, 3), { text: 'HN ok', warn: false }],
-    [source('yc', '429'), { text: 'HN jobs unavailable (429)', warn: true }],
-    [source('hn', 'timeout', 3), { text: 'HN incomplete (timeout), from 2026-10-07T14:02', warn: true }],
+    [source('yc', '429'), { text: 'HN jobs unavailable', warn: true }],
+    [source('hn', 'timeout', 3), { text: 'HN incomplete, from 2026-10-07T14:02', warn: true }],
     [source('hn', 'stale', 3), { text: 'HN stale since 2026-10-07T14:02', warn: true }],
     [source('boards', 'stale'), { text: 'Boards stale since 2026-10-07T14:02', warn: true }],
   ])('%o -> %o', (s, expected) => {
@@ -346,7 +346,7 @@ describe('status', () => {
 
   it('gives no date to rows fetched just now, or the line would change on every refresh', () => {
     const p = posts([source('hn', 'truncated', 3)]);
-    expect(statusItems({ ...p, generated: at }, false, when)).toEqual([{ text: 'HN incomplete (truncated)', warn: true }]);
+    expect(statusItems({ ...p, generated: at }, false, when)).toEqual([{ text: 'HN incomplete', warn: true }]);
   });
 
   it('points to no list when a refresh failed and none is shown', () => {
@@ -363,6 +363,11 @@ describe('status', () => {
       expect(accept(null, next, false, true)).toBe(next);
     });
 
+    it('refuses JSON that is no list', () => {
+      const error = { status: 503, error_code: 1102 } as unknown as typeof next;
+      for (const background of [true, false]) expect(() => accept(null, error, background, false)).toThrow('not a list');
+    });
+
     it('leaves a hidden tab alone when it refreshed by itself', () => {
       expect(accept(had, next, true, true)).toBeNull();
     });
@@ -376,6 +381,11 @@ describe('status', () => {
       expect(accept({ ...had, items: [] }, down, true, false)).toBe(down);
       expect(accept(had, down, false, false)).toBe(down);
     });
+  });
+
+  it('blames an empty list on the week only when every source answered in full', () => {
+    expect(emptyText(posts([source('hn'), source('boards')], []))).toBe('No roles from the last 7 days.');
+    expect(emptyText(posts([source('hn'), source('boards', 'stale')], []))).toBe('No roles listed. Some sources are missing data.');
   });
 
   it('allDown only when every source failed and nothing is left to show', () => {

@@ -1,5 +1,5 @@
 // @ts-check
-import { accept, age, allDown, countRows, group, isActive, isNew, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems } from './lib.js';
+import { accept, age, allDown, countRows, emptyText, group, isActive, isNew, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, rowState, saveSeen, saveTheme, sourceLabel, statusItems } from './lib.js';
 
 /** @typedef {import('./lib.js').Posts} Posts */
 
@@ -140,7 +140,7 @@ function renderList() {
     return;
   }
   if (posts.items.length === 0) {
-    list.replaceChildren(el('p', { class: 'empty', text: 'Nothing new in the last 7 days.' }), nextThreadLine(posts));
+    list.replaceChildren(el('p', { class: 'empty', text: emptyText(posts) }), nextThreadLine(posts));
     return;
   }
   if (visible.length === 0) {
@@ -183,7 +183,7 @@ function row(items, now) {
   const cells = [
     el('span', { class: 'age' }, [el('span', { text: age(item.posted_at, now) }), fresh ? el('span', { class: 'mark', text: 'new' }) : null]),
     el('span', { class: 'co', text: company }),
-    el('span', { class: 'role', text: role }, shared ? items.flatMap((i) => [document.createTextNode('\u00a0· '), jobLink(i, { text: i.place, label: label(i) })]) : []),
+    el('span', { class: 'role', text: role }, shared ? [el('span', { class: 'places' }, items.flatMap((i) => [el('span', { class: 'dot', text: '\u00a0· ' }), jobLink(i, { text: i.place, label: label(i) })]))] : []),
     el('span', { class: 'src', text: sourceLabel(item) }),
   ];
   return shared ? el('div', props, cells) : jobLink(item, props, cells);

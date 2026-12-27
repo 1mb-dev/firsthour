@@ -25,6 +25,16 @@ describe('a role in several places', () => {
   });
 });
 
+describe('what the page says it is', () => {
+  it('is one sentence everywhere', () => {
+    const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    const { description } = JSON.parse(read('package.json')) as { description: string };
+    expect(read('public/index.html')).toContain(`<meta name="description" content="${description}." />`);
+    expect(read('public/index.html')).toContain(`<p class="tagline">${description}.</p>`);
+    expect(read('README.md')).toContain(`\n${description}: https://firsthour.1mb.dev\n`);
+  });
+});
+
 describe('refresh on return', () => {
   it('refreshes a returning tab in the background and keeps an open tab current', () => {
     expect(source).toMatch(/visibilityState === 'hidden'\) markSeen\(\);\s+else comeBack\(\);/);
