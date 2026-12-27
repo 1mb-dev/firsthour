@@ -7,6 +7,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 ### Changed
 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
+- Snapshot runs start one another about every 2 hours; the GitHub schedule is the backup
 
 ## [0.1.0] - 2026-10-11
 
