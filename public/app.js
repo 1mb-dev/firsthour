@@ -34,6 +34,8 @@ let posts = null;
 /** @type {string[]} */
 let shown = [];
 let loading = false;
+/** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
+let quiet = false;
 /** The last refresh failed, so the page shows an older list. */
 let failed = false;
 /** Ids whose row was on screen during this visit. @type {Set<string>} */
@@ -178,24 +180,26 @@ function nextThreadLine(p) {
 
 /** @param {boolean} [background] */
 async function load(background = false) {
-  if (loading) return;
-  loading = true;
   if (!background) {
+    quiet = false;
     list.setAttribute('aria-busy', 'true');
     list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
   }
+  if (loading) return;
+  loading = true;
+  quiet = background;
   try {
-    const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+    const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout?.(15_000) });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(`HTTP ${response.status}`);
     const body = /** @type {Posts} */ (await response.json());
-    const next = accept(posts, body, background, document.visibilityState === 'hidden');
+    const next = accept(posts, body, quiet, document.visibilityState === 'hidden');
     if (!next) return;
     posts = next;
     failed = false;
     render();
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
-    if (background) {
+    if (quiet) {
       failed = true;
       render();
     } else {
