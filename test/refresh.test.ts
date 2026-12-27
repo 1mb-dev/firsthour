@@ -11,7 +11,7 @@ const snapshot = (generated: string) => ({
   boards_total: 2,
   boards_ok: 2,
   items: [
-    { id: 'boards:ashby:acme:1', source: 'boards', where: 'Acme', title: 'Backend Engineer', posted_at: generated, url: 'https://jobs.ashbyhq.com/acme/1' },
+    { id: 'boards:ashby:acme:0fbdba93-57e9-4833-bdc4-aee539ecda14', source: 'boards', where: 'Acme', title: 'Backend Engineer', posted_at: generated, url: 'https://jobs.ashbyhq.com/acme/0fbdba93-57e9-4833-bdc4-aee539ecda14' },
     { id: 'boards:bad', source: 'boards', where: 'Evil', title: 'x', posted_at: generated, url: 'javascript:alert(1)' },
   ],
 });
@@ -62,7 +62,7 @@ describe('refreshSnapshots', () => {
     expect(results[SNAPSHOT_KEY]!.outcome).toBe('wrote');
     expect(results[BASELINE_KEY]!.outcome).toBe('wrote');
     const stored = JSON.parse(store.get(SNAPSHOT_KEY)!);
-    expect(stored.items.map((i: { id: string }) => i.id)).toEqual(['boards:ashby:acme:1']);
+    expect(stored.items.map((i: { id: string }) => i.id)).toEqual(['boards:ashby:acme:0fbdba93-57e9-4833-bdc4-aee539ecda14']);
   });
 
   it('fetches past the CDN cache without following redirects', async () => {

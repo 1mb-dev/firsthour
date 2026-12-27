@@ -1,8 +1,8 @@
 import { isRecord, str } from '../http.ts';
 import { select } from '../select.ts';
 import { SourceError, type Item } from '../types.ts';
-import { parseBoard } from './ats.ts';
-import type { Board } from './discover.ts';
+import { jobUrl, parseBoard } from './ats.ts';
+import { isValidSlug, type Board } from './discover.ts';
 
 export const SNAPSHOT_KEY = 'boards:latest';
 /** Limits on one run, under select's CAP. */
@@ -76,7 +76,13 @@ export async function buildSnapshot(
   };
 }
 
-const URL_PREFIXES = ['https://jobs.ashbyhq.com/', 'https://job-boards.greenhouse.io/', 'https://jobs.lever.co/'];
+/** The job's page, from `boards:<platform>:<slug>:<job id>`. Null when any part has the wrong shape. */
+function linkFor(id: string): string | null {
+  const [source, platform, slug, job, ...rest] = id.split(':');
+  if (source !== 'boards' || !slug || !job || rest.length > 0 || !isValidSlug(slug)) return null;
+  if (platform !== 'ashby' && platform !== 'greenhouse' && platform !== 'lever') return null;
+  return jobUrl(platform, slug, job);
+}
 
 /** Validates a snapshot read back from KV. Items that fail validation are dropped, not trusted. */
 export function parseSnapshot(json: unknown): Snapshot {
@@ -90,9 +96,8 @@ export function parseSnapshot(json: unknown): Snapshot {
     const where = str(raw.where);
     const title = str(raw.title);
     const posted = str(raw.posted_at);
-    const url = str(raw.url);
-    if (!id?.startsWith('boards:') || !where || !title || !posted || !url) continue;
-    if (!URL_PREFIXES.some((p) => url.startsWith(p))) continue;
+    const url = id && linkFor(id);
+    if (!url || !where || !title || !posted) continue;
     items.push({ id, source: 'boards', where, title, posted_at: posted, url });
   }
   return {
