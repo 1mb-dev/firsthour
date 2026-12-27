@@ -14,6 +14,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 ### Fixed
 
 - Typing in the filter no longer rebuilds the status line
+- A slow or failed Hacker News lookup gets more time, then keeps the last good rows on the page
 
 ## [0.1.0] - 2026-10-11
 
