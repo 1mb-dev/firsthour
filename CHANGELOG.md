@@ -4,6 +4,8 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Changed
 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
@@ -12,6 +14,8 @@ All notable changes to this project are documented here. Format follows [Keep a 
 - An open tab refreshes when you come back to it, and every five minutes while visible
 - The filter takes `+term` for words a row must have, and a space is enough before `+` or `-`
 - A board's role in several places is one row, with a link for each
+- Company names on board roles show the part that matches the board address
+- A snapshot run has limits on boards, rows and time
 
 ### Fixed
 
@@ -36,5 +40,6 @@ First release, live at https://firsthour.1mb.dev.
 - A strict CSP (same-origin only, plus a per-response nonce for the scripts Cloudflare injects).
 - Deploy by workflow with a check that the active Worker deployment is this commit; `scripts/probe.mjs` for live checks.
 
-[Unreleased]: https://github.com/1mb-dev/firsthour/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/1mb-dev/firsthour/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/1mb-dev/firsthour/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/1mb-dev/firsthour/releases/tag/v0.1.0
