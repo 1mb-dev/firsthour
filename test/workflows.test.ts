@@ -31,7 +31,7 @@ describe('snapshot chain', () => {
     let dir = '';
     beforeAll(() => {
       dir = mkdtempSync(join(tmpdir(), 'chain-'));
-      // Answers by URL with the value the real --jq would print. FAIL lists "<name>:<times>" to fail first.
+      // Answers by URL: the list of chain runs through its real --jq, the rest as the value --jq would print. FAIL lists "<name>:<times>" to fail first.
       writeFileSync(join(dir, 'gh'), `#!/bin/bash
 case "$*" in
   *POST*snapshots.yml*) name=start ;; *POST*chain.yml*) name=next ;;
@@ -40,10 +40,11 @@ esac
 echo "$name" >> "$DIR/calls"
 times=$(sed -n "s/.*$name:\\([0-9]*\\).*/\\1/p" <<< "$FAIL")
 if [ "$(grep -c "^$name$" "$DIR/calls")" -le "\${times:-0}" ]; then echo '{"message":"Bad gateway"}'; exit 1; fi
-case "$name" in start | next) ;; *) echo "\${!name}" ;; esac
+case "$name" in start | next) ;; waiting) jq -r "\${@: -1}" <<< "{\\"workflow_runs\\":[$waiting]}" ;; *) echo "\${!name}" ;; esac
 `);
       writeFileSync(join(dir, 'sleep'), '#!/bin/bash\n');
-      for (const f of ['gh', 'sleep']) chmodSync(join(dir, f), 0o755);
+      writeFileSync(join(dir, 'timeout'), '#!/bin/bash\nshift\nexec "$@"\n');
+      for (const f of ['gh', 'sleep', 'timeout']) chmodSync(join(dir, f), 0o755);
     });
     afterAll(() => rmSync(dir, { recursive: true }));
 
@@ -51,7 +52,7 @@ case "$name" in start | next) ;; *) echo "\${!name}" ;; esac
     function run(env: { waited?: string; recent?: string; waiting?: string; FAIL?: string } = {}) {
       writeFileSync(join(dir, 'calls'), '');
       const { status } = spawnSync('bash', ['-e', '-c', script], {
-        env: { waited: '121', recent: '0', waiting: '0', FAIL: '', ...env, DIR: dir, PATH: `${dir}:${process.env.PATH}`, API: 'repos/o/r', GITHUB_RUN_ID: '5' },
+        env: { waited: '121', recent: '0', waiting: '', FAIL: '', ...env, DIR: dir, PATH: `${dir}:${process.env.PATH}`, API: 'repos/o/r', GITHUB_RUN_ID: '5' },
       });
       const calls = readFileSync(join(dir, 'calls'), 'utf8').split('\n');
       return { started: ['start', 'next'].filter((c) => calls.includes(c)), ok: status === 0 };
@@ -68,7 +69,11 @@ case "$name" in start | next) ;; *) echo "\${!name}" ;; esac
 
     it('skips what is already there', () => {
       expect(run({ recent: '1' })).toEqual({ started: ['next'], ok: true });
-      expect(run({ waiting: '1' })).toEqual({ started: ['start'], ok: true });
+      expect(run({ waiting: '{"id":6,"status":"waiting"}' })).toEqual({ started: ['start'], ok: true });
+    });
+
+    it.each(['{"id":5,"status":"waiting"}', '{"id":6,"status":"in_progress"}', '{"id":4,"status":"completed"}'])('does not take %s for the next link', (waiting) => {
+      expect(run({ waiting })).toEqual({ started: ['start', 'next'], ok: true });
     });
 
     it('rides out failing calls', () => {

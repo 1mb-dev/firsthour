@@ -24,7 +24,7 @@ jobs:
   link:
     if: vars.SNAPSHOT_CHAIN == 'on'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     # No checkout: this token can start and cancel workflows, so nothing from outside runs beside it.
     permissions:
       actions: write
@@ -40,7 +40,7 @@ jobs:
           # gh prints an error's body too, so only a call that worked is passed on.
           api() {
             for pause in 10 30 0; do
-              if out=$(gh api "$@"); then echo "$out"; return 0; fi
+              if out=$(timeout 20 gh api "$@"); then echo "$out"; return 0; fi
               sleep "$pause"
             done
             return 1
@@ -63,7 +63,8 @@ jobs:
           fi
 
           # Two links finishing together must not each leave it to the other, so running ones do not count.
-          waiting=$(api "$API/actions/workflows/chain.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.status != "completed" and .status != "in_progress")] | length') || waiting=0
+          # Nor does this run, which the list can still show as waiting.
+          waiting=$(api "$API/actions/workflows/chain.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.id != '"$GITHUB_RUN_ID"' and .status != "completed" and .status != "in_progress")] | length') || waiting=0
           if [ "$waiting" -gt 0 ]; then
             echo "Another link is already waiting."
           else
