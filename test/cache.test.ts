@@ -163,6 +163,15 @@ describe('cachedPosts', () => {
       expect(served.sources[0]).toMatchObject({ count: 1, fetched_at: at(0) });
     });
 
+    it('expects the next thread after the one it lists', async () => {
+      const had = { ...built([{ ...item('hn', 1, 70), where: 'HN Who is hiring (Jan)' }], {}, 60), next_thread: '2027-02-01T16:00:00.000Z' };
+      const next = { ...built([item('boards', 2, 5)], { hn: '503' }, 0), next_thread: '2027-01-04T16:00:00.000Z' };
+      next.sources[0]!.fetched_at = at(300);
+      const { served } = await after(had, next);
+      expect(served.items.map((i) => i.id)).toEqual(['boards:2', 'hn:1']);
+      expect(served.next_thread).toBe('2027-02-01T16:00:00.000Z');
+    });
+
     it('never brings back boards rows, nor rows past the window', async () => {
       const old = built([item('hn', 1, 7 * 24 * 60 - 30), item('boards', 1, 90)], {}, 60);
       const { served } = await after(old, built([item('yc', 2, 5)], { hn: 'timeout', boards: 'stale' }, -60));

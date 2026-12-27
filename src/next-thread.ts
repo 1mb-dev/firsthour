@@ -19,7 +19,7 @@ export function threadTime(year: number, month: number): Date {
   return NY_HOUR.format(summer) === '11' ? summer : new Date(Date.UTC(year, month, day, 16));
 }
 
-/** The next expected thread after `now`, skipping a month whose thread is already out. */
+/** The next expected thread: this month's until it is out, however late, or until its time passes when the latest thread is unknown. */
 export function nextThread(now: Date, latestThreadAt?: string): Date {
   const latest = latestThreadAt ? new Date(latestThreadAt) : undefined;
   for (let k = 0; ; k++) {
@@ -27,6 +27,6 @@ export function nextThread(now: Date, latestThreadAt?: string): Date {
     const month = (now.getUTCMonth() + k) % 12;
     const t = threadTime(year, month);
     const alreadyOut = latest?.getUTCFullYear() === year && latest.getUTCMonth() === month;
-    if (t > now && !alreadyOut) return t;
+    if (latest ? !alreadyOut : t > now) return t;
   }
 }

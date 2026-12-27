@@ -1,8 +1,17 @@
 # firsthour
 
-Fresh remote roles from Hacker News and the companies hiring there, while they are still new: https://firsthour.1mb.dev
+Remote roles from the last 7 days, from Hacker News and companies that hire there: https://firsthour.1mb.dev
 
 The monthly "Ask HN: Who is hiring?" thread is a burst. Most remote postings land in its first day, and applying early matters. firsthour lists remote roles from the last seven days, grouped by age (first hour, last 24 hours, this week), and marks the ones that arrived since your last visit.
+
+## Filter
+
+- Commas separate terms: `go, rust` lists rows with either.
+- `+term` must be in the row, `-term` must not: `engineer +senior -manager`.
+- Words with no comma or sign between them are one phrase.
+- Terms match whole words in the company and role, with an optional plural.
+- US, UK, EU and UAE also match their long names.
+- The filter stays in the address (`?q=`), so it can be bookmarked.
 
 ## Sources
 
@@ -24,10 +33,12 @@ Cloudflare Worker (Workers Free)
   /             static page (public/)
 ```
 
+`chain.yml` runs only with the repository variable `SNAPSHOT_CHAIN` set to `on` and a `snapshot-timer` environment with a 120-minute wait timer.
+
 The scheduled job holds no Cloudflare credential; the Worker pulls. Two things break the pipeline silently:
 
 - **GitHub Pages carries data only.** Deploying anything else there, or adding a custom domain, removes or redirects `boards.json` and `hn.json`, and the refresh cron fails.
-- **GitHub disables scheduled workflows** on a public repository after 60 days without activity. The page then shows HN and Boards as stale; re-enable `snapshots.yml` from the Actions tab.
+- **GitHub disables scheduled workflows** on a public repository after 60 days without activity. The page then shows HN and Boards as stale; re-enable `snapshots.yml` and `chain.yml` from the Actions tab.
 
 ## Develop
 

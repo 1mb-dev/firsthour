@@ -1,9 +1,9 @@
 {
   "name": "firsthour",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Fresh remote roles from Hacker News and the companies hiring there, while they are still new",
+  "description": "Remote roles from the last 7 days, from Hacker News and companies that hire there",
   "homepage": "https://firsthour.1mb.dev",
   "repository": "github:1mb-dev/firsthour",
   "license": "MIT",

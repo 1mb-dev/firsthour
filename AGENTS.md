@@ -1,6 +1,6 @@
 # Agents
 
-Rules for AI coding agents working in this repository.
+Rules for working in this repository.
 
 ## General
 
