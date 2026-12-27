@@ -351,25 +351,37 @@ describe('snapshot', () => {
     expect(peak).toBe(6);
   });
 
-  it('validates what it reads back, dropping items with foreign urls', () => {
+  it('builds each link from its id when reading back, whatever the file says', () => {
+    const row = (id: string, url: unknown = 'https://jobs.lever.co/other/job') => ({ id, where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url });
     const snap = parseSnapshot({
       generated: NOW.toISOString(),
       boards_total: 2,
       boards_ok: 2,
-      items: [
-        { id: 'boards:lever:a:1', where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url: `https://jobs.lever.co/a/${UUID}` },
-        { id: 'boards:lever:a:2', where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url: 'javascript:alert(1)' },
-        { id: 'hn:3', where: 'x', title: 'x', posted_at: NOW.toISOString(), url: 'https://jobs.lever.co/a/b' },
-      ],
+      items: [row(`boards:lever:a:${UUID}`), row(`boards:ashby:a.b:${UUID}`, 'javascript:alert(1)'), row('boards:greenhouse:a_b:42', undefined)],
     });
-    expect(snap.items.map((i) => i.id)).toEqual(['boards:lever:a:1']);
+    expect(snap.items.map((i) => i.url)).toEqual([`https://jobs.lever.co/a/${UUID}`, `https://jobs.ashbyhq.com/a.b/${UUID}`, 'https://job-boards.greenhouse.io/a_b/jobs/42']);
     expect(() => parseSnapshot({ items: [] })).toThrow(SourceError);
+  });
+
+  it.each([
+    'hn:3',
+    'boards:lever:a',
+    'boards:lever:a:1',
+    'boards:greenhouse:a:1:2',
+    `boards:workday:a:${UUID}`,
+    `boards:toString:a:${UUID}`,
+    `boards:lever:..:${UUID}`,
+    `boards:lever:a/b:${UUID}`,
+    `boards:lever:embed:${UUID}`,
+  ])('drops a row whose id makes no link: %s', (id) => {
+    const items = [{ id, where: 'A careers', title: 'A | x', posted_at: NOW.toISOString(), url: `https://jobs.lever.co/a/${UUID}` }];
+    expect(parseSnapshot({ generated: NOW.toISOString(), items }).items).toEqual([]);
   });
 });
 
 describe('boards source (KV)', () => {
   const item = {
-    id: 'boards:lever:a:1',
+    id: `boards:lever:a:${UUID}`,
     source: 'boards',
     where: 'A careers',
     title: 'A | Backend | Remote',
