@@ -63,6 +63,37 @@ describe('discovery', () => {
     expect(discover(comments)).toEqual([{ platform: 'ashby', slug: 'acme', company: 'Acme AI' }]);
   });
 
+  it.each([
+    ['Acme', 'acme'],
+    ['ACME, Inc.', 'acme'],
+    ['Acme (YC S20)', 'acme'],
+    ['Acme.com', 'acme'],
+    ['Acme Health', 'acmehealthcorporation'],
+    ['Acme Labs', 'acme-labs'],
+    ['Acme', 'acme-health'],
+    ['Ácme', 'acme'],
+  ])('shows the name %s for the address %s', (name, slug) => {
+    expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company: name }]);
+  });
+
+  it.each([
+    ['Globex', 'acme'],
+    ['Globex Acme', 'acme'],
+    ['Globex', 'gl'],
+    ['Acmeville', 'acme'],
+    ['***', 'acme'],
+    ['日本', 'acme'],
+    ['日本 Acme', 'acme'],
+  ])('shows the address when the name %s does not fit %s', (name, slug) => {
+    expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company: slug }]);
+  });
+
+  it('names the company from the newest posting whose name fits', () => {
+    const comments = [posting(1, 'Acme Labs', ['acme']), posting(2, 'Acme AI', ['acme']), posting(3, 'Globex', ['acme'])];
+    expect(discover(comments).map((b) => b.company)).toEqual(['Acme AI']);
+    expect(discover([posting(1, 'Globex', ['acme']), posting(2, 'Acme', ['acme'])]).map((b) => b.company)).toEqual(['Acme']);
+  });
+
   it('ignores links in comments that are not postings', () => {
     expect(discover([{ id: '1', created_at: '2026-10-02T00:00:00Z', html: 'I applied via https://jobs.lever.co/acme' }])).toEqual([]);
   });

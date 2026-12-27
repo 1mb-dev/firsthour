@@ -47,9 +47,22 @@ function companyOf(line: string): string {
   return Array.from(name).slice(0, COMPANY_MAX).join('').trim();
 }
 
+/** Letters of any script count as part of a word, so a name cannot fit on its Latin words alone. */
+function wordsOf(text: string): string[] {
+  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/** The address starts with the whole name (`Acme` on `acme-health`), or the name's first words spell it (`Acme Labs` on `acme`). */
+function nameFits(company: string, slug: string): boolean {
+  const words = wordsOf(company);
+  const address = wordsOf(slug).join('');
+  return words.length > 0 && (address.startsWith(words.join('')) || words.some((_, i) => words.slice(0, i + 1).join('') === address));
+}
+
 /**
- * Boards linked from postings, up to the limits above, earliest first. The newest posting to link a
- * board names the company, so a renamed company shows its current name.
+ * Boards linked from postings, up to the limits above, earliest first. The newest posting whose name
+ * fits the address names the company, so a renamed company shows its current name; without one, the
+ * address stands in.
  */
 export function discover(comments: readonly Comment[]): Board[] {
   const boards = new Map<string, Board>();
@@ -61,7 +74,9 @@ export function discover(comments: readonly Comment[]): Board[] {
     if (!company) continue;
     const linked = new Map(extractBoards(comment.html).map((b) => [`${b.platform}:${b.slug}`, b]));
     for (const [key, { platform, slug }] of [...linked].slice(0, BOARDS_PER_POSTING)) {
-      if (boards.has(key) || boards.size < BOARDS_MAX) boards.set(key, { platform, slug, company });
+      const known = boards.get(key);
+      if (!known && boards.size >= BOARDS_MAX) continue;
+      boards.set(key, { platform, slug, company: nameFits(company, slug) ? company : (known?.company ?? slug) });
     }
   }
   return [...boards.values()];
