@@ -31,8 +31,8 @@ let seen = loadSeen(storage());
 let left = null;
 /** @type {Posts | null} */
 let posts = null;
-/** @type {string[]} */
-let shown = [];
+/** Ids listed at any time during this visit. @type {Set<string>} */
+const everShown = new Set();
 let loading = false;
 /** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
 let quiet = false;
@@ -113,7 +113,8 @@ function renderList() {
   const now = Date.now();
   const filter = parseFilter(input.value);
   const visible = posts.items.filter((item) => matches(item, filter));
-  shown = visible.map((item) => item.id);
+  // A first visit counts what its filter hid, too: none of it is new later.
+  for (const item of seen ? visible : posts.items) everShown.add(item.id);
 
   const fresh = visible.filter((item) => isNew(item, seen)).length;
   const line = el('p', {}, [
@@ -229,13 +230,13 @@ function onFilter() {
 function markSeen() {
   if (!posts) return;
   const at = new Date();
-  const next = nextSeen(seen, posts.items.map((item) => item.id), shown, viewed);
-  saveSeen(storage(), next, at);
+  const next = nextSeen(seen, posts.items.map((item) => item.id), everShown, viewed);
+  saveSeen(storage(), next, at, seen);
   left = rememberSeen(next, at);
 }
 
 function comeBack() {
-  if (left) seen = resume(seen, left, Date.now(), posts?.items.map((item) => item.id) ?? []);
+  if (left) seen = resume(seen, left, Date.now());
   void load(true);
 }
 

@@ -159,11 +159,58 @@ describe('new since last visit', () => {
     expect(loadSeen(undefined)).toBeNull();
   });
 
-  it('keeps filtered-out items unseen, rows never on screen unread, and prunes ids no longer listed', () => {
-    const seen = { ids: new Set(['old', 'gone']), read: new Set(['old', 'gone']), at: ago(MIN) };
-    const next = nextSeen(seen, ['old', 'new', 'below', 'hidden'], ['new', 'below'], ['new']);
-    expect(next.ids.sort()).toEqual(['below', 'new', 'old']);
-    expect(next.read.sort()).toEqual(['new', 'old']);
+  it('keeps filtered-out items unseen, and rows never on screen unread', () => {
+    const seen = { ids: new Set(['old']), read: new Set(['old']), at: ago(MIN) };
+    const next = nextSeen(seen, ['new', 'below', 'hidden', 'old'], ['new', 'below'], ['new']);
+    expect(next).toEqual({ ids: ['new', 'below', 'old'], read: ['new', 'old'] });
+  });
+
+  it('remembers rows that an outage took off the list, from this visit and earlier ones', () => {
+    const seen = { ids: new Set(['a', 'gone']), read: new Set(['gone']), at: ago(MIN) };
+    const next = nextSeen(seen, ['a'], ['a', 'gone-since'], ['gone-since']);
+    expect(next.ids).toEqual(['a', 'gone-since', 'gone']);
+    expect(next.read).toEqual(['gone-since', 'gone']);
+  });
+
+  it('remembers 1000 ids, and drops the ones no longer listed first', () => {
+    const earlier = Array.from({ length: 1200 }, (_, i) => `e${i}`);
+    const next = nextSeen({ ids: new Set(earlier), read: new Set(earlier), at: ago(MIN) }, ['new', 'e1199'], ['new'], ['new']);
+    for (const list of [next.ids, next.read]) {
+      expect(list).toHaveLength(1000);
+      expect(list.slice(0, 3)).toEqual(['new', 'e1199', 'e0']);
+    }
+  });
+
+  describe('reloading', () => {
+    const start = { ids: new Set(['a']), read: new Set<string>(), at: ago(26 * 60 * MIN) };
+    const reload = (seen: ReturnType<typeof loadSeen>, ids: string[], at: number, again: number) => {
+      const store = memory();
+      saveSeen(store, nextSeen(seen, ids, ids, ids), new Date(at), seen);
+      return loadSeen(store, again);
+    };
+
+    it('keeps the ticks of the visit, twice over, and dims what was read', () => {
+      const once = reload(start, ['b', 'a'], NOW, NOW + 5 * MIN);
+      const twice = reload(once, ['c', 'b', 'a'], NOW + 10 * MIN, NOW + 15 * MIN);
+      expect([isNew(item('a', 0), twice), isNew(item('b', 0), twice), isNew(item('c', 0), twice)]).toEqual([false, true, true]);
+      expect(twice?.at).toBe(start.at);
+      expect(isRead(item('b', 0), twice)).toBe(true);
+    });
+
+    it('starts a new visit after half an hour away', () => {
+      const seen = reload(start, ['b', 'a'], NOW, NOW + VISIT_GAP_MS);
+      expect([isNew(item('b', 0), seen), seen?.at]).toEqual([false, new Date(NOW).toISOString()]);
+    });
+
+    it('measures a first visit from what it listed', () => {
+      const seen = reload(null, ['a'], NOW, NOW + 5 * MIN);
+      expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen)]).toEqual([false, true]);
+    });
+
+    it('ignores a damaged starting point', () => {
+      const seen = loadSeen(memory(JSON.stringify({ ids: ['a'], read: [], at: ago(MIN), base: { ids: 'a' } })), NOW);
+      expect(isNew(item('a', 0), seen)).toBe(false);
+    });
   });
 
   describe('coming back to an open tab', () => {
@@ -171,20 +218,20 @@ describe('new since last visit', () => {
     const left = rememberSeen(nextSeen(before, ['a', 'b'], ['a', 'b'], ['a', 'b']), new Date(NOW));
 
     it('keeps the marks after a short absence, as when a job was opened', () => {
-      const seen = resume(before, left, NOW + VISIT_GAP_MS - 1, ['a', 'b']);
+      const seen = resume(before, left, NOW + VISIT_GAP_MS - 1);
       expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true, true]);
       expect(isRead(item('b', 0), seen)).toBe(false);
     });
 
     it('starts a new visit after a long one', () => {
-      const seen = resume(before, left, NOW + VISIT_GAP_MS, ['a', 'b']);
+      const seen = resume(before, left, NOW + VISIT_GAP_MS);
       expect([isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true]);
       expect(isRead(item('b', 0), seen)).toBe(true);
     });
 
     it('gives a first visit a baseline, with nothing dimmed', () => {
-      const seen = resume(null, left, NOW + 1, ['a', 'b', 'filtered-out']);
-      expect([isNew(item('b', 0), seen), isNew(item('filtered-out', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, false, true]);
+      const seen = resume(null, left, NOW + 1);
+      expect([isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true]);
       expect(isRead(item('b', 0), seen)).toBe(false);
     });
 
@@ -195,10 +242,10 @@ describe('new since last visit', () => {
 
   it('round-trips through storage and survives a throwing setItem', () => {
     const store = memory();
-    saveSeen(store, { ids: ['a', 'b'], read: ['a'] }, new Date(NOW));
+    saveSeen(store, { ids: ['a', 'b'], read: ['a'] }, new Date(NOW), null);
     const loaded = loadSeen(store);
     expect([loaded?.ids.has('b'), loaded?.read.has('a'), loaded?.read.has('b')]).toEqual([true, true, false]);
-    expect(() => saveSeen({ setItem: () => { throw new Error('full'); } }, { ids: ['a'], read: [] }, new Date(NOW))).not.toThrow();
+    expect(() => saveSeen({ setItem: () => { throw new Error('full'); } }, { ids: ['a'], read: [] }, new Date(NOW), null)).not.toThrow();
   });
 });
 

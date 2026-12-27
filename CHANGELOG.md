@@ -14,6 +14,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 - A slow or failed Hacker News lookup gets more time, then keeps the last good rows on the page
 - Typing in the filter no longer rebuilds the status line
+- New and read marks survive source outages and page reloads
 - The status line says when a refresh failed or a source is incomplete, and dates older lists
 
 ## [0.1.0] - 2026-10-11

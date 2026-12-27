@@ -32,6 +32,13 @@ describe('refresh on return', () => {
   });
 });
 
+describe('what a visit remembers', () => {
+  it('is every row it listed, and on a first visit the filtered-out ones too', () => {
+    expect(source).toContain('for (const item of seen ? visible : posts.items) everShown.add(item.id);');
+    expect(source).toMatch(/nextSeen\(seen, [^;]+, everShown, viewed\);\s+saveSeen\(storage\(\), next, at, seen\);/);
+  });
+});
+
 describe('Retry', () => {
   it('is answered while a background refresh is still running', () => {
     expect(source).toMatch(/if \(!background\) \{\s+quiet = false;[\s\S]+?\}\s+if \(loading\) return;\s+loading = true;\s+quiet = background;/);
