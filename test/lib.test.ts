@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { age, allDown, group, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, saveSeen, saveTheme, sourceLabel, statusText } from '../public/lib.js';
+import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems, VISIT_GAP_MS } from '../public/lib.js';
 
 const NOW = Date.parse('2026-10-07T16:00:00Z');
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -40,7 +40,37 @@ describe('group', () => {
 
 describe('filter', () => {
   it('parses includes and excludes, ignoring blanks and case', () => {
-    expect(parseFilter(' Go, backend ,, -Onsite, - ')).toEqual({ include: ['go', 'backend'], exclude: ['onsite'] });
+    expect(parseFilter(' Go, backend ,, -Onsite, - ')).toEqual({ include: ['go', 'backend'], require: [], exclude: ['onsite'] });
+    expect(parseFilter('Go, + Senior, +')).toEqual({ include: ['go'], require: ['senior'], exclude: [] });
+  });
+
+  it.each([
+    ['go +senior -onsite', { include: ['go'], require: ['senior'], exclude: ['onsite'] }],
+    ['+united states -new york', { include: [], require: ['united states'], exclude: ['new york'] }],
+    ['engineer - backend, full-stack, c++', { include: ['engineer - backend', 'full-stack', 'c++'], require: [], exclude: [] }],
+    ['utc -5, utc +2', { include: ['utc -5', 'utc +2'], require: [], exclude: [] }],
+    ['utc -5/+2', { include: ['utc -5/+2'], require: [], exclude: [] }],
+    ['utc -5:30 -onsite', { include: ['utc -5:30'], require: [], exclude: ['onsite'] }],
+    ['go -3d +2nd  shift', { include: ['go'], require: ['2nd shift'], exclude: ['3d'] }],
+    ['engineer - ', { include: ['engineer'], require: [], exclude: [] }],
+    ['engineer -', { include: ['engineer'], require: [], exclude: [] }],
+    ['engineer +', { include: ['engineer'], require: [], exclude: [] }],
+  ])('starts a new term at a + or - that follows a space: %s', (q, expected) => {
+    expect(parseFilter(q)).toEqual(expected);
+  });
+
+  it('takes a huge paste of spaces in stride', () => {
+    const start = performance.now();
+    parseFilter(`go${' '.repeat(50_000)}x`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('needs every + term, and any of the plain ones', () => {
+    const senior = item('1', 0, 'Acme | Senior Go Engineer | Remote (US)');
+    const f = (q: string) => matches(senior, parseFilter(q));
+    expect([f('+senior'), f('+senior, +us'), f('+senior, go, rust'), f('+united states')]).toEqual([true, true, true, true]);
+    expect([f('+senior, +rust'), f('go, +rust'), f('+senior, rust'), f('+senior, -us')]).toEqual([false, false, false, false]);
+    expect([isActive(parseFilter('+senior')), isActive(parseFilter('+'))]).toEqual([true, false]);
   });
 
   it('matches whole words in company or role, any include, no exclude', () => {
@@ -69,6 +99,50 @@ describe('filter', () => {
   it('handles terms with symbols', () => {
     expect(matches(item('1', 0, 'Acme | C++ Engineer | Remote'), parseFilter('c++'))).toBe(true);
     expect(matches(item('2', 0, 'Acme | Node.js | Remote'), parseFilter('node.js'))).toBe(true);
+  });
+
+  it('treats common place names and their short forms as the same', () => {
+    const us = item('1', 0, 'Acme | Engineer | Remote (United States)');
+    const usShort = item('2', 0, 'Acme | Engineer | Remote (US)');
+    const uk = item('3', 0, 'Acme | Engineer | London, United Kingdom');
+    const ukShort = item('4', 0, 'Acme | Engineer | London, UK');
+    expect(matches(us, parseFilter('us'))).toBe(true);
+    expect(matches(usShort, parseFilter('usa'))).toBe(true);
+    expect(matches(usShort, parseFilter('united states'))).toBe(true);
+    expect(matches(us, parseFilter('-us'))).toBe(false);
+    expect(matches(usShort, parseFilter('-us'))).toBe(false);
+    expect(matches(uk, parseFilter('-uk'))).toBe(false);
+    expect(matches(ukShort, parseFilter('-uk'))).toBe(false);
+    expect(matches(ukShort, parseFilter('united kingdom'))).toBe(true);
+    expect(matches(uk, parseFilter('uk'))).toBe(true);
+    expect(matches(item('5', 0, 'Acme | Engineer | Remote (U.S.)'), parseFilter('united states'))).toBe(true);
+    expect(matches(item('6', 0, 'Acme | Engineer | Remote (U.S)'), parseFilter('us'))).toBe(true);
+    expect(matches(item('7', 0, 'Acme | Engineer | Remote (U.S.A)'), parseFilter('united states'))).toBe(true);
+    expect(matches(item('8', 0, 'Acme | Engineer | London (U.K.)'), parseFilter('-uk'))).toBe(false);
+    expect(matches(item('9', 0, 'Acme | Engineer | Remote (UAE)'), parseFilter('united arab emirates'))).toBe(true);
+    expect(matches(item('10', 0, 'Acme | User Researcher | Remote'), parseFilter('us'))).toBe(false);
+  });
+
+  it('does not take other words or places for a short form', () => {
+    const uses = item('1', 0, 'Acme | Engineer, uses Rust | Remote (Spain)');
+    for (const term of ['us', 'usa', 'united states']) {
+      expect(matches(uses, parseFilter(term))).toBe(false);
+      expect(matches(uses, parseFilter(`-${term}`))).toBe(true);
+    }
+    expect(matches(item('2', 0, 'Acme | Engineer | Remote (Latin America)'), parseFilter('-us'))).toBe(true);
+    expect(matches(item('3', 0, 'Acme | Engineer | Vancouver, British Columbia'), parseFilter('-uk'))).toBe(true);
+    expect(matches(item('4', 0, 'Acme | Engineer | Remote (Ukraine)'), parseFilter('uk'))).toBe(false);
+    const pronoun = item('5', 0, 'Acme | Join us | Remote (Spain), $150k USD');
+    for (const term of ['usa', 'united states']) {
+      expect(matches(pronoun, parseFilter(term))).toBe(false);
+      expect(matches(pronoun, parseFilter(`-${term}`))).toBe(true);
+    }
+  });
+
+  it('knows the EU and Great Britain by both names', () => {
+    expect(matches(item('1', 0, 'Acme | Engineer | Remote (EU)'), parseFilter('european union'))).toBe(true);
+    expect(matches(item('2', 0, 'Acme | Engineer | Remote (European Union)'), parseFilter('-eu'))).toBe(false);
+    expect(matches(item('3', 0, 'Acme | Engineer | Great Britain'), parseFilter('uk'))).toBe(true);
   });
 
   it('an empty filter matches everything', () => {
@@ -111,35 +185,155 @@ describe('new since last visit', () => {
   it('treats corrupt or throwing storage as a first visit', () => {
     expect(loadSeen(memory('{nope'))).toBeNull();
     expect(loadSeen(memory(JSON.stringify({ ids: 'a' })))).toBeNull();
+    expect(loadSeen(memory(JSON.stringify({ ids: ['a'], at: 'junk' })))).toBeNull();
     expect(loadSeen({ getItem: () => { throw new Error('denied'); } })).toBeNull();
     expect(loadSeen(undefined)).toBeNull();
   });
 
-  it('keeps filtered-out items unseen, rows never on screen unread, and prunes ids no longer listed', () => {
-    const seen = { ids: new Set(['old', 'gone']), read: new Set(['old', 'gone']), at: ago(MIN) };
-    const next = nextSeen(seen, ['old', 'new', 'below', 'hidden'], ['new', 'below'], ['new']);
-    expect(next.ids.sort()).toEqual(['below', 'new', 'old']);
-    expect(next.read.sort()).toEqual(['new', 'old']);
+  it('keeps filtered-out items unseen, and rows never on screen unread', () => {
+    const seen = { ids: new Set(['old']), read: new Set(['old']), at: ago(MIN) };
+    const next = nextSeen(seen, ['new', 'below', 'hidden', 'old'], ['new', 'below'], ['new']);
+    expect(next).toEqual({ ids: ['new', 'below', 'old'], read: ['new', 'old'] });
+  });
+
+  it('remembers rows that an outage took off the list, from this visit and earlier ones', () => {
+    const seen = { ids: new Set(['a', 'gone']), read: new Set(['gone']), at: ago(MIN) };
+    const next = nextSeen(seen, ['a'], ['a', 'gone-since'], ['gone-since']);
+    expect(next.ids).toEqual(['a', 'gone-since', 'gone']);
+    expect(next.read).toEqual(['gone-since', 'gone']);
+  });
+
+  it('remembers 1000 ids, and drops the ones no longer listed first', () => {
+    const earlier = Array.from({ length: 1200 }, (_, i) => `e${i}`);
+    const next = nextSeen({ ids: new Set(earlier), read: new Set(earlier), at: ago(MIN) }, ['new', 'e1199'], ['new'], ['new']);
+    for (const list of [next.ids, next.read]) {
+      expect(list).toHaveLength(1000);
+      expect(list.slice(0, 3)).toEqual(['new', 'e1199', 'e0']);
+    }
+  });
+
+  describe('reloading', () => {
+    const start = { ids: new Set(['a']), read: new Set<string>(), at: ago(26 * 60 * MIN) };
+    const reload = (seen: ReturnType<typeof loadSeen>, ids: string[], at: number, again: number) => {
+      const store = memory();
+      saveSeen(store, nextSeen(seen, ids, ids, ids), new Date(at), seen);
+      return loadSeen(store, again);
+    };
+
+    it('keeps the ticks of the visit, twice over, and dims what was read', () => {
+      const once = reload(start, ['b', 'a'], NOW, NOW + 5 * MIN);
+      const twice = reload(once, ['c', 'b', 'a'], NOW + 10 * MIN, NOW + 15 * MIN);
+      expect([isNew(item('a', 0), twice), isNew(item('b', 0), twice), isNew(item('c', 0), twice)]).toEqual([false, true, true]);
+      expect(twice?.at).toBe(start.at);
+      expect(isRead(item('b', 0), twice)).toBe(true);
+    });
+
+    it('starts a new visit after half an hour away', () => {
+      const seen = reload(start, ['b', 'a'], NOW, NOW + VISIT_GAP_MS);
+      expect([isNew(item('b', 0), seen), seen?.at]).toEqual([false, new Date(NOW).toISOString()]);
+    });
+
+    it('measures a first visit from what it listed', () => {
+      const seen = reload(null, ['a'], NOW, NOW + 5 * MIN);
+      expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen)]).toEqual([false, true]);
+    });
+
+    it.each([{ ids: 'x', at: ago(MIN) }, { ids: ['x'] }, { ids: ['x'], at: 'junk' }])('ignores a damaged starting point: %o', (base) => {
+      const seen = loadSeen(memory(JSON.stringify({ ids: ['a'], read: [], at: ago(MIN), base })), NOW);
+      expect([isNew(item('a', 0), seen), seen?.at]).toEqual([false, ago(MIN)]);
+    });
+  });
+
+  describe('coming back to an open tab', () => {
+    const before = { ids: new Set(['a']), read: new Set<string>(), at: ago(26 * 60 * 60 * 1000) };
+    const left = rememberSeen(nextSeen(before, ['a', 'b'], ['a', 'b'], ['a', 'b']), new Date(NOW));
+
+    it('keeps the marks after a short absence, as when a job was opened', () => {
+      const seen = resume(before, left, NOW + VISIT_GAP_MS - 1);
+      expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true, true]);
+      expect(isRead(item('b', 0), seen)).toBe(false);
+    });
+
+    it('starts a new visit after a long one', () => {
+      const seen = resume(before, left, NOW + VISIT_GAP_MS);
+      expect([isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true]);
+      expect(isRead(item('b', 0), seen)).toBe(true);
+    });
+
+    it('gives a first visit a baseline, with nothing dimmed', () => {
+      const seen = resume(null, left, NOW + 1);
+      expect([isNew(item('b', 0), seen), isNew(item('c', 0), seen)]).toEqual([false, true]);
+      expect(isRead(item('b', 0), seen)).toBe(false);
+    });
+
+    it('ends a visit after half an hour', () => {
+      expect(VISIT_GAP_MS).toBe(30 * 60_000);
+    });
   });
 
   it('round-trips through storage and survives a throwing setItem', () => {
     const store = memory();
-    saveSeen(store, { ids: ['a', 'b'], read: ['a'] }, new Date(NOW));
+    saveSeen(store, { ids: ['a', 'b'], read: ['a'] }, new Date(NOW), null);
     const loaded = loadSeen(store);
     expect([loaded?.ids.has('b'), loaded?.read.has('a'), loaded?.read.has('b')]).toEqual([true, true, false]);
-    expect(() => saveSeen({ setItem: () => { throw new Error('full'); } }, { ids: ['a'], read: [] }, new Date(NOW))).not.toThrow();
+    expect(() => saveSeen({ setItem: () => { throw new Error('full'); } }, { ids: ['a'], read: [] }, new Date(NOW), null)).not.toThrow();
   });
 });
 
 describe('status', () => {
-  const time = (iso: string) => iso.slice(11, 16);
+  const when = (iso: string) => iso.slice(0, 16);
+  const at = '2026-10-07T14:02:00Z';
+  const source = (id: string, error: string | null = null, count = 0) => ({ id, ok: error === null, error, count, fetched_at: at });
+  const posts = (sources: ReturnType<typeof source>[], items = [item('a', 0)]) => ({ generated: '2026-10-07T15:30:00Z', stale: false, next_thread: '', sources, items });
 
   it.each([
-    [{ id: 'hn', ok: true, error: null }, 'HN ok'],
-    [{ id: 'yc', ok: false, error: '429' }, 'HN jobs unavailable (429)'],
-    [{ id: 'boards', ok: false, error: 'stale' }, 'Boards stale since 14:02'],
-  ])('%o -> %s', (s, text) => {
-    expect(statusText({ fetched_at: '2026-10-07T14:02:00Z', count: 0, ...s }, time)).toBe(text);
+    [source('hn', null, 3), { text: 'HN ok', warn: false }],
+    [source('yc', '429'), { text: 'HN jobs unavailable (429)', warn: true }],
+    [source('hn', 'timeout', 3), { text: 'HN incomplete (timeout), from 2026-10-07T14:02', warn: true }],
+    [source('hn', 'stale', 3), { text: 'HN stale since 2026-10-07T14:02', warn: true }],
+    [source('boards', 'stale'), { text: 'Boards stale since 2026-10-07T14:02', warn: true }],
+  ])('%o -> %o', (s, expected) => {
+    expect(statusItems(posts([s]), false, when)).toEqual([expected]);
+  });
+
+  it('says only that a refresh failed, never that a source is ok', () => {
+    expect(statusItems(posts([source('hn'), source('yc')]), true, when)).toEqual([
+      { text: 'Could not refresh. Showing the list from 2026-10-07T15:30', warn: true },
+    ]);
+  });
+
+  it('gives no date to rows fetched just now, or the line would change on every refresh', () => {
+    const p = posts([source('hn', 'truncated', 3)]);
+    expect(statusItems({ ...p, generated: at }, false, when)).toEqual([{ text: 'HN incomplete (truncated)', warn: true }]);
+  });
+
+  it('points to no list when a refresh failed and none is shown', () => {
+    expect(statusItems(posts([source('hn', '503')], []), true, when)).toEqual([{ text: 'Could not refresh.', warn: true }]);
+  });
+
+  describe('accept', () => {
+    const had = posts([source('hn', null, 1)]);
+    const next = { ...posts([source('hn', null, 1)], [item('b', 0)]), generated: '2026-10-07T15:35:00Z' };
+    const down = { ...posts([source('hn', '503')], []), generated: '2026-10-07T15:35:00Z' };
+
+    it('takes the new list', () => {
+      expect(accept(had, next, true, false)).toBe(next);
+      expect(accept(null, next, false, true)).toBe(next);
+    });
+
+    it('leaves a hidden tab alone when it refreshed by itself', () => {
+      expect(accept(had, next, true, true)).toBeNull();
+    });
+
+    it('keeps the list, and its time, when a background refresh finds every source down', () => {
+      expect(accept(had, down, true, false)).toEqual({ ...had, stale: true, sources: down.sources });
+    });
+
+    it('shows the outage when there is no list to keep, or the reader asked', () => {
+      expect(accept(null, down, true, false)).toBe(down);
+      expect(accept({ ...had, items: [] }, down, true, false)).toBe(down);
+      expect(accept(had, down, false, false)).toBe(down);
+    });
   });
 
   it('allDown only when every source failed and nothing is left to show', () => {

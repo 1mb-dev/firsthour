@@ -5,7 +5,7 @@
  * @typedef {{ id: string, source: 'hn' | 'yc' | 'boards', where: string, title: string, posted_at: string, url: string }} Item
  * @typedef {{ id: string, ok: boolean, fetched_at: string, error: string | null, count: number }} Status
  * @typedef {{ generated: string, stale: boolean, sources: Status[], next_thread: string, items: Item[] }} Posts
- * @typedef {{ include: string[], exclude: string[] }} Filter
+ * @typedef {{ include: string[], require: string[], exclude: string[] }} Filter any of include, all of require, none of exclude
  * @typedef {{ ids: Set<string>, read: Set<string>, at: string }} Seen ids listed last visit (arrival); read: rows that were on screen
  * @typedef {'auto' | 'light' | 'dark'} Theme
  */
@@ -46,29 +46,43 @@ export function group(items, now) {
 
 /** @param {string} q @returns {Filter} */
 export function parseFilter(q) {
+  // A space is enough before a sign, but not before a bare number: "utc -5" is one term. A sign at the end is a term still being typed.
   const terms = q
-    .split(',')
+    .replace(/\s+/g, ' ')
+    .split(/,| (?=[-+](?!\d[\d:./+-]*(?:[ ,]|$))(?:\S| ?$))/)
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
-  return {
-    include: terms.filter((t) => !t.startsWith('-')),
-    exclude: terms.filter((t) => t.startsWith('-')).map((t) => t.slice(1).trim()).filter(Boolean),
-  };
+  const signed = (/** @type {string} */ sign) => terms.filter((t) => t.startsWith(sign)).map((t) => t.slice(1).trim()).filter(Boolean);
+  return { include: terms.filter((t) => !/^[-+]/.test(t)), require: signed('+'), exclude: signed('-') };
 }
 
 /** @param {Filter} f */
 export function isActive(f) {
-  return f.include.length > 0 || f.exclude.length > 0;
+  return f.include.length > 0 || f.require.length > 0 || f.exclude.length > 0;
 }
 
 /**
  * Whole-word match with an optional plural, so `engineer` finds "Engineers" and `go` finds "Go"
  * but not "Google" or "Chicago".
- * @param {string} haystack @param {string} term
+ * @param {string} haystack @param {string} term @param {boolean} [plural]
  */
-function hasWord(haystack, term) {
+function hasWord(haystack, term, plural = true) {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![a-z0-9])${escaped}(?:s|es)?(?![a-z0-9])`).test(haystack);
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}${plural ? '(?:s|es)?' : ''}(?![a-z0-9])`).test(haystack);
+}
+
+/** Short and long names of the same place. Dots in a typed term are dropped, and "u.s" also finds "U.S.". */
+const PLACE_ALIASES = [
+  ['us', 'usa', 'u.s', 'u.s.a', 'united states', 'united states of america'],
+  ['uk', 'u.k', 'united kingdom', 'great britain'],
+  ['uae', 'u.a.e', 'united arab emirates'],
+  ['eu', 'e.u', 'european union'],
+];
+
+/** @param {string} term */
+function placeForms(term) {
+  const bare = term.replace(/\./g, '');
+  return PLACE_ALIASES.find((forms) => forms.includes(bare));
 }
 
 /**
@@ -78,52 +92,86 @@ function hasWord(haystack, term) {
  */
 export function matches(item, f) {
   const { company, role } = parts(item);
-  const haystack = `${company}\n${role}`.toLowerCase();
-  if (f.exclude.some((t) => hasWord(haystack, t))) return false;
-  return f.include.length === 0 || f.include.some((t) => hasWord(haystack, t));
+  const text = `${company}\n${role}`;
+  const haystack = text.toLowerCase();
+  const hit = (/** @type {string} */ t) => {
+    const forms = placeForms(t);
+    if (!forms) return hasWord(haystack, t);
+    // No plural for a place: "us" would match "uses". And only a typed "us" matches the pronoun.
+    return forms.some((form) => (form === 'us' && t !== 'us' ? /(?:^|[^A-Za-z0-9])US(?![A-Za-z0-9])/.test(text) : hasWord(haystack, form, false)));
+  };
+  if (f.exclude.some(hit) || !f.require.every(hit)) return false;
+  return f.include.length === 0 || f.include.some(hit);
 }
 
 const SEEN_KEY = 'firsthour:seen';
 
 /**
- * Null on first visit, unreadable storage, or a corrupt record: then nothing is marked new.
- * @param {Pick<Storage, 'getItem'> | undefined} storage @returns {Seen | null}
+ * Null on first visit, unreadable storage, or a corrupt record: then nothing is marked new. A reload soon after is the
+ * same visit, so its ticks still count from where that visit started.
+ * @param {Pick<Storage, 'getItem'> | undefined} storage @param {number} [now] @returns {Seen | null}
  */
-export function loadSeen(storage) {
+export function loadSeen(storage, now = Date.now()) {
   try {
     const raw = storage?.getItem(SEEN_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed?.ids) || typeof parsed.at !== 'string') return null;
+    const dated = (/** @type {unknown} */ at) => typeof at === 'string' && Number.isFinite(Date.parse(at));
+    if (!Array.isArray(parsed?.ids) || !dated(parsed.at)) return null;
     const strings = (/** @type {unknown[]} */ list) => new Set(/** @type {string[]} */ (list.filter((id) => typeof id === 'string')));
     const ids = strings(parsed.ids);
     // A record from before `read` existed: count everything it listed as read, so nothing jumps back to full ink.
-    return { ids, read: Array.isArray(parsed.read) ? strings(parsed.read) : new Set(ids), at: parsed.at };
+    const read = Array.isArray(parsed.read) ? strings(parsed.read) : new Set(ids);
+    const { base } = parsed;
+    if (now - Date.parse(parsed.at) < VISIT_GAP_MS && Array.isArray(base?.ids) && dated(base.at)) return { ids: strings(base.ids), read, at: base.at };
+    return { ids, read, at: parsed.at };
   } catch {
     return null;
   }
 }
 
+/** More than a week of rows. Listed ones come first, so only ids long gone are dropped. */
+const REMEMBERED = 1000;
+
 /**
- * The record after this visit, pruned to what is still listed. `ids` (arrival): what was listed before plus what the
- * filter showed now, so filtered-out items still arrive as new later. `read`: what was read before plus what was on
- * screen now, so rows never scrolled to keep full ink.
- * @param {Seen | null} seen @param {string[]} listed @param {string[]} shown @param {Iterable<string>} viewed
+ * The record after this visit. `ids` (arrival): what was listed before plus what this visit showed, so filtered-out
+ * items still arrive as new later. `read`: what was read before plus what was on screen now, so rows never scrolled to
+ * keep full ink. Rows no longer listed stay in both: a source that was down brings them back.
+ * @param {Seen | null} seen @param {string[]} listed newest first @param {Iterable<string>} shown @param {Iterable<string>} viewed
  */
 export function nextSeen(seen, listed, shown, viewed) {
-  const ids = new Set(shown);
-  const read = new Set(viewed);
-  for (const id of listed) {
-    if (seen?.ids.has(id)) ids.add(id);
-    if (seen?.read.has(id)) read.add(id);
-  }
-  return { ids: [...ids], read: [...read] };
+  const keep = (/** @type {Iterable<string>} */ now, /** @type {Iterable<string>} */ before) => {
+    const known = new Set([...now, ...before]);
+    return [...new Set([...listed.filter((id) => known.has(id)), ...known])].slice(0, REMEMBERED);
+  };
+  return { ids: keep(shown, seen?.ids ?? []), read: keep(viewed, seen?.read ?? []) };
 }
 
-/** @param {Pick<Storage, 'setItem'> | undefined} storage @param {{ ids: string[], read: string[] }} next @param {Date} at */
-export function saveSeen(storage, next, at) {
+/** Away longer than this, and coming back is a new visit. */
+export const VISIT_GAP_MS = 30 * 60 * 1000;
+
+/** The saved visit kept in memory, matching what saveSeen wrote. @param {{ ids: string[], read: string[] }} next @param {Date} at @returns {Seen} */
+export function rememberSeen(next, at) {
+  return { ids: new Set(next.ids), read: new Set(next.read), at: at.toISOString() };
+}
+
+/**
+ * The baseline on coming back to an open tab. Opening a job hides the page too, so a short absence keeps the marks;
+ * a first visit gets a baseline then: all it listed, with nothing dimmed.
+ * @param {Seen | null} seen @param {Seen} left @param {number} now @returns {Seen}
+ */
+export function resume(seen, left, now) {
+  if (now - Date.parse(left.at) >= VISIT_GAP_MS) return left;
+  return seen ?? { ids: left.ids, read: new Set(), at: left.at };
+}
+
+/**
+ * `seen`, where this visit's ticks count from, goes along as `base` for a reload.
+ * @param {Pick<Storage, 'setItem'> | undefined} storage @param {{ ids: string[], read: string[] }} next @param {Date} at @param {Seen | null} seen
+ */
+export function saveSeen(storage, next, at, seen) {
   try {
-    storage?.setItem(SEEN_KEY, JSON.stringify({ ...next, at: at.toISOString() }));
+    storage?.setItem(SEEN_KEY, JSON.stringify({ ...next, at: at.toISOString(), ...(seen && { base: { ids: [...seen.ids], at: seen.at } }) }));
   } catch {
     // Private mode or full storage: markers just won't carry over.
   }
@@ -156,7 +204,7 @@ export function isNew(item, seen) {
   return seen !== null && !seen.ids.has(item.id);
 }
 
-/** On screen during an earlier visit. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
+/** On screen during an earlier visit, or before a reload. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
 export function isRead(item, seen) {
   return seen !== null && seen.read.has(item.id);
 }
@@ -193,12 +241,34 @@ export function sourceLabel(item) {
 
 const NAMES = { hn: 'HN', yc: 'HN jobs', boards: 'Boards' };
 
-/** @param {Status} s @param {(iso: string) => string} time */
-export function statusText(s, time) {
+/** @param {Status} s @param {string} generated @param {(iso: string) => string} when */
+function statusText(s, generated, when) {
   const name = NAMES[/** @type {keyof typeof NAMES} */ (s.id)] ?? s.id;
   if (s.ok) return `${name} ok`;
-  if (s.error === 'stale') return `${name} stale since ${time(s.fetched_at)}`;
+  if (s.error === 'stale') return `${name} stale since ${when(s.fetched_at)}`;
+  // It failed, but some rows are listed: earlier ones, or what this fetch did get.
+  if (s.count > 0) return `${name} incomplete (${s.error})${s.fetched_at === generated ? '' : `, from ${when(s.fetched_at)}`}`;
   return `${name} unavailable (${s.error})`;
+}
+
+/**
+ * What the status line says. After a failed refresh the source states are out of date, so none is repeated.
+ * @param {Posts} posts @param {boolean} failed @param {(iso: string) => string} when a date and time: any of these can be from another day
+ */
+export function statusItems(posts, failed, when) {
+  if (failed) return [{ text: `Could not refresh.${posts.items.length ? ` Showing the list from ${when(posts.generated)}` : ''}`, warn: true }];
+  return posts.sources.map((s) => ({ text: statusText(s, posts.generated, when), warn: !s.ok }));
+}
+
+/**
+ * The list to show after an answer, or null to leave the page alone: a hidden tab refreshes again on coming back.
+ * With every source down and no last good copy, a background refresh keeps the list the reader has.
+ * @param {Posts | null} posts @param {Posts} body @param {boolean} background @param {boolean} hidden @returns {Posts | null}
+ */
+export function accept(posts, body, background, hidden) {
+  if (!background) return body;
+  if (hidden) return null;
+  return posts?.items.length && allDown(body) ? { ...posts, stale: true, sources: body.sources } : body;
 }
 
 /** @param {Posts} posts */

@@ -1,10 +1,11 @@
 // @ts-check
-import { age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, saveSeen, saveTheme, sourceLabel, statusText } from './lib.js';
+import { accept, age, allDown, group, isActive, isNew, isRead, loadSeen, loadTheme, matches, nextSeen, parseFilter, parts, rememberSeen, resume, saveSeen, saveTheme, sourceLabel, statusItems } from './lib.js';
 
 /** @typedef {import('./lib.js').Posts} Posts */
 
 const list = /** @type {HTMLElement} */ (document.getElementById('list'));
 const status = /** @type {HTMLElement} */ (document.getElementById('status'));
+const updated = /** @type {HTMLElement} */ (document.getElementById('updated'));
 const notice = /** @type {HTMLElement} */ (document.getElementById('notice'));
 const count = /** @type {HTMLElement} */ (document.getElementById('count'));
 const input = /** @type {HTMLInputElement} */ (document.getElementById('q'));
@@ -12,6 +13,9 @@ const input = /** @type {HTMLInputElement} */ (document.getElementById('q'));
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const dateTimeFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const time = (/** @type {string} */ iso) => timeFmt.format(new Date(iso));
+
+/** As long as /api/posts is cached: asking sooner returns the same list. */
+const REFRESH_MS = 5 * 60_000;
 
 function storage() {
   try {
@@ -21,11 +25,23 @@ function storage() {
   }
 }
 
-const seen = loadSeen(storage());
+/** @type {import('./lib.js').Seen | null} */
+let seen = loadSeen(storage());
+/** What was saved when the page was last hidden. @type {import('./lib.js').Seen | null} */
+let left = null;
 /** @type {Posts | null} */
 let posts = null;
-/** @type {string[]} */
+/** Ids in the list now, after the filter. @type {string[]} */
 let shown = [];
+/** Ids listed at any time during this visit. @type {Set<string>} */
+const everShown = new Set();
+/** Set while the filter is being typed. @type {ReturnType<typeof setTimeout> | undefined} */
+let settled;
+let loading = false;
+/** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
+let quiet = false;
+/** The last refresh failed, so the page shows an older list. */
+let failed = false;
 /** Ids whose row was on screen during this visit. @type {Set<string>} */
 const viewed = new Set();
 const onScreen = new IntersectionObserver(
@@ -66,28 +82,50 @@ function retryButton() {
 
 /** @param {Posts} p */
 function renderStatus(p) {
-  status.replaceChildren(
-    el('span', { text: `Updated ${time(p.generated)}` }),
-    ...p.sources.map((s) => el('span', { class: s.ok ? '' : 'warn', text: statusText(s, time) })),
-  );
+  const when = (/** @type {string} */ iso) => dateTimeFmt.format(new Date(iso));
+  const items = statusItems(p, failed, when);
+  // A live region: left alone when it would say the same.
+  if (status.textContent !== items.map((s) => s.text).join('')) status.replaceChildren(...items.map((s) => el('span', { class: s.warn ? 'warn' : '', text: s.text })));
+  // Outside the live region, or every refresh would be read out. An older list is dated by its warning.
+  updated.textContent = failed || p.stale ? '' : `Updated ${time(p.generated)}`;
   notice.replaceChildren(
-    ...(p.stale ? [el('p', { class: 'banner', text: `Sources are unavailable. Showing the last good copy from ${time(p.generated)}.` })] : []),
+    ...(p.stale ? [el('p', { class: 'banner', text: `Sources are unavailable. Showing the last good copy from ${when(p.generated)}.` })] : []),
   );
 }
 
+/** The refreshed page, with the reader's row and keyboard focus where they were. */
 function render() {
+  if (!posts) return;
+  const { scrollX, scrollY } = window;
+  const rows = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.row')]);
+  const anchor = scrollY > 0 ? rows().find((node) => node.getBoundingClientRect().bottom > 0) : undefined;
+  const top = anchor?.getBoundingClientRect().top ?? 0;
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement ? active.dataset.id : undefined;
+  const button = active instanceof HTMLButtonElement && list.contains(active);
+  renderStatus(posts);
+  renderList();
+  if (focused) rows().find((node) => node.dataset.id === focused)?.focus({ preventScroll: true });
+  else if (button) list.querySelector('button')?.focus({ preventScroll: true });
+  const kept = anchor && rows().find((node) => node.dataset.id === anchor.dataset.id);
+  if (kept) window.scrollBy(0, kept.getBoundingClientRect().top - top);
+  else window.scrollTo(scrollX, scrollY);
+}
+
+function renderList() {
   if (!posts) return;
   const now = Date.now();
   const filter = parseFilter(input.value);
   const visible = posts.items.filter((item) => matches(item, filter));
   shown = visible.map((item) => item.id);
-  renderStatus(posts);
 
   const fresh = visible.filter((item) => isNew(item, seen)).length;
-  count.replaceChildren(
+  const line = el('p', {}, [
     ...(isActive(filter) ? [el('span', { text: `${visible.length} of ${posts.items.length}` })] : []),
     ...(seen && fresh > 0 ? [el('span', { class: 'new-count', text: `${fresh} new since ${dateTimeFmt.format(new Date(seen.at))}` })] : []),
-  );
+  ]);
+  // A live region, like #status: left alone when it would say the same.
+  if (count.textContent !== line.textContent) count.replaceChildren(...line.childNodes);
 
   if (allDown(posts)) {
     list.replaceChildren(el('p', { class: 'empty', text: 'Every source is unavailable right now.' }), retryButton());
@@ -144,36 +182,82 @@ function nextThreadLine(p) {
   return el('p', { class: 'next', text: `Next Who is hiring thread expected ${dateTimeFmt.format(new Date(p.next_thread))}.` });
 }
 
-async function load() {
-  list.setAttribute('aria-busy', 'true');
-  list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
+/** @param {boolean} [background] */
+async function load(background = false) {
+  if (!background) {
+    quiet = false;
+    list.setAttribute('aria-busy', 'true');
+    list.replaceChildren(el('p', { class: 'muted', text: 'Loading…' }));
+  }
+  if (loading) return;
+  loading = true;
+  quiet = background;
   try {
-    const response = await fetch('/api/posts', { headers: { accept: 'application/json' } });
+    const response = await fetch('/api/posts', { headers: { accept: 'application/json' }, signal: AbortSignal.timeout?.(15_000) });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(`HTTP ${response.status}`);
-    posts = /** @type {Posts} */ (await response.json());
+    const body = /** @type {Posts} */ (await response.json());
+    const next = accept(posts, body, quiet, document.visibilityState === 'hidden');
+    if (!next) return;
+    if (!settled) remember();
+    posts = next;
+    failed = false;
     render();
   } catch (error) {
     console.error('firsthour: /api/posts failed', error);
-    posts = null;
-    status.replaceChildren();
-    notice.replaceChildren();
-    count.textContent = '';
-    list.replaceChildren(el('p', { class: 'empty', text: 'Could not reach firsthour.' }), retryButton());
+    if (quiet) {
+      // Like an answer: a hidden tab refreshes again on coming back.
+      if (document.visibilityState === 'hidden') return;
+      failed = true;
+      render();
+    } else {
+      posts = null;
+      status.replaceChildren();
+      updated.textContent = '';
+      notice.replaceChildren();
+      count.textContent = '';
+      list.replaceChildren(el('p', { class: 'empty', text: 'Could not reach firsthour.' }), retryButton());
+    }
   } finally {
+    loading = false;
     list.removeAttribute('aria-busy');
   }
 }
 
 function onFilter() {
+  // The list as it stood before the first key.
+  if (!settled) remember();
   const url = new URL(location.href);
   if (input.value.trim()) url.searchParams.set('q', input.value);
   else url.searchParams.delete('q');
   history.replaceState(null, '', url);
-  render();
+  renderList();
+  // Not on each key: a filter emptied to type another shows every row for a moment.
+  clearTimeout(settled);
+  settled = setTimeout(() => {
+    settled = undefined;
+    remember();
+  }, 1000);
+}
+
+/** A first visit counts what its filter hid, too: none of it is new later. */
+function remember() {
+  for (const id of seen ? shown : posts?.items.map((item) => item.id) ?? []) everShown.add(id);
 }
 
 function markSeen() {
-  if (posts) saveSeen(storage(), nextSeen(seen, posts.items.map((item) => item.id), shown, viewed), new Date());
+  if (!posts) return;
+  remember();
+  // Nothing was listed, as in an outage: still a first visit next time.
+  if (!seen && everShown.size === 0) return;
+  const at = new Date();
+  const next = nextSeen(seen, posts.items.map((item) => item.id), everShown, [...viewed].filter((id) => everShown.has(id)));
+  saveSeen(storage(), next, at, seen);
+  left = rememberSeen(next, at);
+}
+
+function comeBack() {
+  if (left) seen = resume(seen, left, Date.now());
+  void load(true);
 }
 
 const themeButtons = /** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll('[data-theme-choice]'));
@@ -199,6 +283,16 @@ input.value = new URL(location.href).searchParams.get('q') ?? '';
 input.addEventListener('input', onFilter);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') markSeen();
+  else comeBack();
 });
-window.addEventListener('pagehide', markSeen);
+window.addEventListener('pagehide', () => {
+  // A hidden tab was recorded when it was hidden. Closing it, maybe days later, is not a visit.
+  if (document.visibilityState !== 'hidden') markSeen();
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) comeBack();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible') void load(true);
+}, REFRESH_MS);
 void load();

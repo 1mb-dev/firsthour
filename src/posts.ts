@@ -2,7 +2,8 @@ import { nextThread } from './next-thread.ts';
 import { select } from './select.ts';
 import { SourceError, type Adapter, type Candidate, type Deps, type Item, type Loaded, type SourceId } from './types.ts';
 
-export const SOURCE_TIMEOUT_MS = 5000;
+/** hn makes two Algolia calls in a row inside this; single calls have taken 4.8s. The page gives up at 15s. */
+export const SOURCE_TIMEOUT_MS = 8000;
 
 export interface SourceStatus {
   id: SourceId;
@@ -76,6 +77,28 @@ export async function buildPosts(
     next_thread: nextThread(now, threadAt).toISOString(),
     items,
   };
+}
+
+/** `body` with the rows `lastGood` has for the given sources, their counts, and when those rows are from. Errors stay. */
+export function withLastGood(body: PostsBody, lastGood: PostsBody, ids: readonly SourceId[]): PostsBody {
+  // `where` names the hn thread. Only one is listed: the one in the list with the newer hn data.
+  const at = (list: PostsBody) => list.sources.find((s) => s.id === 'hn')?.fetched_at ?? '';
+  const [newer, older] = at(lastGood) > at(body) ? [lastGood, body] : [body, lastGood];
+  const thread = [...newer.items, ...older.items].find((item) => item.source === 'hn')?.where;
+  const current = (item: Item) => item.source !== 'hn' || item.where === thread;
+  const kept = lastGood.items.filter((item) => ids.includes(item.source) && current(item));
+  if (kept.length === 0) return body;
+  // Already gated when first built: only the window, order and cap apply now.
+  const live = ids.includes('hn') ? body.items.filter(current) : body.items;
+  const items = select([...live, ...kept].map((item) => ({ ...item, body: '', pregated: true })), new Date(body.generated));
+  const sources = body.sources.map((s) => {
+    const count = items.filter((item) => item.source === s.id).length;
+    const from = lastGood.sources.find((g) => g.id === s.id)?.fetched_at;
+    // A failed source with rows of its own carries their time; without any, its time is the failure's.
+    const older = ids.includes(s.id) && count > 0 && from && (s.count === 0 || from > s.fetched_at);
+    return { ...s, count, ...(older && { fetched_at: from }) };
+  });
+  return { ...body, sources, items };
 }
 
 /** No source answered and none carried posts: a stale source with items still counts as data. */
