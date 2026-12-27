@@ -68,7 +68,7 @@ export function isActive(f) {
  */
 function hasWord(haystack, term, plural = true) {
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![a-z0-9])${escaped}${plural ? '(?:s|es)?' : ''}(?![a-z0-9])`).test(haystack);
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}${plural ? '(?:s|es)?' : ''}(?![a-z0-9])`).test(haystack);
 }
 
 /** Short and long names of the same place. Dots in a typed term are dropped, and "u.s" also finds "U.S.". */
@@ -98,7 +98,7 @@ export function matches(item, f) {
     const forms = placeForms(t);
     if (!forms) return hasWord(haystack, t);
     // No plural for a place: "us" would match "uses". And only a typed "us" matches the pronoun.
-    return forms.some((form) => (form === 'us' && t !== 'us' ? /(?<![A-Za-z0-9])US(?![A-Za-z0-9])/.test(text) : hasWord(haystack, form, false)));
+    return forms.some((form) => (form === 'us' && t !== 'us' ? /(?:^|[^A-Za-z0-9])US(?![A-Za-z0-9])/.test(text) : hasWord(haystack, form, false)));
   };
   if (f.exclude.some(hit)) return false;
   return f.include.length === 0 || f.include.some(hit);
