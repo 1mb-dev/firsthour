@@ -53,6 +53,7 @@ describe('when a visit is recorded', () => {
     const list = source.match(/^function renderList\([\s\S]*?^\}/m)?.[0];
     expect(list).toContain('shown = ');
     expect(list).not.toContain('everShown');
+    expect(list).not.toContain('remember(');
     const typed = source.match(/^function onFilter\([\s\S]*?^\}/m)?.[0];
     expect(typed).toMatch(/^function onFilter\(\) \{[^;]*if \(!settled\) remember\(\);/);
     expect(typed).toMatch(/clearTimeout\(settled\);\s+settled = setTimeout\(\(\) => \{\s+settled = undefined;\s+remember\(\);\s+\}, 1000\);/);

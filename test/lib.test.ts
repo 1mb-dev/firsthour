@@ -70,10 +70,19 @@ describe('filter', () => {
     ['+united states -new york', { include: [], require: ['united states'], exclude: ['new york'] }],
     ['engineer - backend, full-stack, c++', { include: ['engineer - backend', 'full-stack', 'c++'], require: [], exclude: [] }],
     ['utc -5, utc +2', { include: ['utc -5', 'utc +2'], require: [], exclude: [] }],
+    ['utc -5:30 -onsite', { include: ['utc -5:30'], require: [], exclude: ['onsite'] }],
+    ['go -3d +2nd  shift', { include: ['go'], require: ['2nd shift'], exclude: ['3d'] }],
+    ['engineer - ', { include: ['engineer'], require: [], exclude: [] }],
     ['engineer -', { include: ['engineer'], require: [], exclude: [] }],
     ['engineer +', { include: ['engineer'], require: [], exclude: [] }],
   ])('starts a new term at a + or - that follows a space: %s', (q, expected) => {
     expect(parseFilter(q)).toEqual(expected);
+  });
+
+  it('takes a huge paste of spaces in stride', () => {
+    const start = performance.now();
+    parseFilter(`go${' '.repeat(50_000)}x`);
+    expect(performance.now() - start).toBeLessThan(500);
   });
 
   it('needs every + term, and any of the plain ones', () => {
