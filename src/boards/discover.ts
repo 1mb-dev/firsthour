@@ -20,6 +20,9 @@ const PATTERNS: readonly [Platform, RegExp][] = [
 const SLUG = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const RESERVED = new Set(['embed']);
 const COMPANY_MAX = 60;
+/** Limits on one run. Live on 2026-12-27: at most 1 board in a posting, 65 in all. */
+export const BOARDS_PER_POSTING = 3;
+export const BOARDS_MAX = 150;
 
 // HN shortens long link labels to "jobs.ashbyhq.com/longcomp...", which would read as a second slug.
 export function isValidSlug(slug: string): boolean {
@@ -45,19 +48,20 @@ function companyOf(line: string): string {
 }
 
 /**
- * Boards linked from postings. Pass comments newest first: the first posting to link a board
- * names the company, so a renamed company shows its current name.
+ * Boards linked from postings, up to the limits above, earliest first. The newest posting to link a
+ * board names the company, so a renamed company shows its current name.
  */
 export function discover(comments: readonly Comment[]): Board[] {
   const boards = new Map<string, Board>();
-  for (const comment of comments) {
+  const oldestFirst = [...comments].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const comment of oldestFirst) {
     const line = firstLine(htmlToText(comment.html));
     if (!isPostingShape(line)) continue;
     const company = companyOf(line);
     if (!company) continue;
-    for (const { platform, slug } of extractBoards(comment.html)) {
-      const key = `${platform}:${slug}`;
-      if (!boards.has(key)) boards.set(key, { platform, slug, company });
+    const linked = new Map(extractBoards(comment.html).map((b) => [`${b.platform}:${b.slug}`, b]));
+    for (const [key, { platform, slug }] of [...linked].slice(0, BOARDS_PER_POSTING)) {
+      if (boards.has(key) || boards.size < BOARDS_MAX) boards.set(key, { platform, slug, company });
     }
   }
   return [...boards.values()];

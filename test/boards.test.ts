@@ -1,14 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { apiUrl, jobUrl, parseBoard } from '../src/boards/ats.ts';
-import { discover, extractBoards, isValidSlug, type Board } from '../src/boards/discover.ts';
-import { buildSnapshot, parseSnapshot, SNAPSHOT_KEY } from '../src/boards/snapshot.ts';
+import { BOARDS_MAX, BOARDS_PER_POSTING, discover, extractBoards, isValidSlug, type Board } from '../src/boards/discover.ts';
+import { buildSnapshot, parseSnapshot, ROWS_MAX, ROWS_PER_BOARD, SNAPSHOT_KEY } from '../src/boards/snapshot.ts';
+import { select } from '../src/select.ts';
 import { boards as boardsAdapter } from '../src/sources/boards.ts';
 import { topLevelComments } from '../src/sources/hn.ts';
 import { SourceError, type Deps } from '../src/types.ts';
-import { fixture, META, minutesAgo, NOW } from './helpers.ts';
+import { candidate, fixture, META, minutesAgo, NOW } from './helpers.ts';
 
 const UUID = '0fbdba93-57e9-4833-bdc4-aee539ecda14';
 const board = (platform: Board['platform']): Board => META.boards.find((b) => b.platform === platform)!;
+
+/** A posting `minute` minutes into the month, linking Lever boards. */
+const posting = (minute: number, company: string, slugs: string[]) => ({
+  id: String(minute),
+  created_at: new Date(Date.UTC(2026, 9, 1, 0, minute)).toISOString(),
+  html: `${company} | Engineer | REMOTE<p>${slugs.map((s) => `https:&#x2F;&#x2F;jobs.lever.co&#x2F;${s}`).join(' ')}`,
+});
+
+const leverBoards = (n: number, prefix = 's'): Board[] => Array.from({ length: n }, (_, i) => ({ platform: 'lever', slug: `${prefix}${i}`, company: 'C' }));
+
+/** Remote Lever jobs, the newest posted `from` minutes ago. */
+const leverJobs = (n: number, from: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `${String(i).padStart(8, '0')}${UUID.slice(8)}`,
+    text: 'Engineer',
+    createdAt: Date.parse(minutesAgo(from + i)),
+    workplaceType: 'remote',
+  }));
 
 describe('discovery', () => {
   it.each([
@@ -46,6 +65,21 @@ describe('discovery', () => {
 
   it('ignores links in comments that are not postings', () => {
     expect(discover([{ id: '1', created_at: '2026-10-02T00:00:00Z', html: 'I applied via https://jobs.lever.co/acme' }])).toEqual([]);
+  });
+
+  it('takes a few boards from one posting', () => {
+    const found = discover([posting(1, 'Acme', Array.from({ length: 500 }, (_, i) => `s${i}`))]);
+    expect(found).toHaveLength(BOARDS_PER_POSTING);
+  });
+
+  it('keeps the earliest boards when a run finds more than it takes', () => {
+    const early = Array.from({ length: 30 }, (_, i) => posting(i, `Early${i}`, [`early${i}`]));
+    const late = Array.from({ length: 200 }, (_, i) => posting(100 + i, `Late${i}`, [`late${i}a`, `late${i}b`, `late${i}c`]));
+    for (const comments of [[...early, ...late], [...early, ...late].reverse()]) {
+      const slugs = discover(comments).map((b) => b.slug);
+      expect(slugs).toHaveLength(BOARDS_MAX);
+      expect(slugs).toEqual(expect.arrayContaining(early.map((_, i) => `early${i}`)));
+    }
   });
 
   it('discovers boards from the fixture thread', () => {
@@ -194,6 +228,38 @@ describe('snapshot', () => {
     }, NOW);
     expect(run.snapshot.boards_ok).toBe(1);
     expect(run.writable).toBe(false);
+  });
+
+  it('judges writable on the boards that exist', async () => {
+    const run = await buildSnapshot([...leverBoards(30), ...leverBoards(60, 'gone')], async (b) => {
+      if (b.slug.startsWith('gone')) throw new SourceError('404');
+      return [];
+    }, NOW);
+    expect(run.writable).toBe(true);
+    expect(run.snapshot).toMatchObject({ boards_total: 90, boards_ok: 30 });
+  });
+
+  it('is not writable when no board answers', async () => {
+    expect((await buildSnapshot(leverBoards(3), async () => { throw new SourceError('404'); }, NOW)).writable).toBe(false);
+  });
+
+  it('leaves room for other boards beside a busy one', async () => {
+    const [busy, quiet] = leverBoards(2);
+    const { snapshot } = await buildSnapshot([busy!, quiet!], async (b) => (b === busy ? leverJobs(400, 1) : leverJobs(1, 5000)), NOW);
+    const from = (b: Board) => snapshot.items.filter((i) => i.id.startsWith(`boards:lever:${b.slug}:`));
+    expect(from(busy!)).toHaveLength(ROWS_PER_BOARD);
+    expect(from(busy!)[0]?.posted_at).toBe(minutesAgo(1));
+    expect(from(quiet!)).toHaveLength(1);
+  });
+
+  it('leaves room for the other sources, newest rows first', async () => {
+    const { snapshot } = await buildSnapshot(leverBoards(20), async () => leverJobs(30, 1), NOW);
+    expect(snapshot.items).toHaveLength(ROWS_MAX);
+    const times = snapshot.items.map((i) => i.posted_at);
+    expect(times).toEqual([...times].sort().reverse());
+    const hn = Array.from({ length: 50 }, (_, i) => candidate({ id: `hn:${i}`, posted_at: minutesAgo(6000) }));
+    const merged = select([...hn, ...snapshot.items.map((i) => ({ ...i, body: '', remote: true }))], NOW);
+    expect(merged.filter((i) => i.source === 'hn')).toHaveLength(50);
   });
 
   it('is not writable with no boards at all', async () => {

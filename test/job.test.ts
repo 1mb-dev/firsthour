@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fetchJsonRetry, runJob } from '../src/job.ts';
+import { fetchJsonRetry, runBoards, runThreads } from '../src/job.ts';
 import { buildBaseline, pickThreads, topLevelComments } from '../src/sources/hn.ts';
 import { fixture, META, NOW } from './helpers.ts';
 
@@ -26,9 +26,14 @@ function sources(overrides: Record<string, () => Response> = {}): { fetch: typeo
   return { fetch: fetchFn, urls };
 }
 
-const run = (fetchFn: typeof fetch) => runJob({ fetch: fetchFn, now: NOW, userAgent: 'test', retryDelayMs: 0 });
+const options = (fetchFn: typeof fetch) => ({ fetch: fetchFn, now: NOW, userAgent: 'test', retryDelayMs: 0 });
 
-describe('runJob', () => {
+async function run(fetchFn: typeof fetch) {
+  const threads = await runThreads(options(fetchFn));
+  return { ...threads, boards: await runBoards(threads.boards, options(fetchFn)) };
+}
+
+describe('the scheduled job', () => {
   it('builds the boards snapshot and the hn baseline from one read of the threads', async () => {
     const { fetch, urls } = sources();
     const result = await run(fetch);
@@ -61,6 +66,30 @@ describe('runJob', () => {
     expect(result.skipped).toEqual([{ thread_id: older!.id, error: '503' }]);
     expect(result.boards.writable).toBe(true);
     expect(result.baseline?.thread_id).toBe(META.thread.id);
+  });
+
+  it('has the baseline before any board is fetched', async () => {
+    const { fetch, urls } = sources();
+    const { baseline, boards } = await runThreads(options(fetch));
+    expect(baseline?.items.length).toBeGreaterThan(0);
+    expect(boards.length).toBeGreaterThan(0);
+    expect(urls.filter((u) => !u.includes('hn.algolia.com'))).toEqual([]);
+  });
+
+  it('stops fetching boards when the budget runs out', async () => {
+    let calls = 0;
+    const hanging = ((_: RequestInfo | URL, init?: RequestInit) => {
+      calls++;
+      return new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(init.signal.reason);
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    }) as typeof fetch;
+    const boards = Array.from({ length: 20 }, (_, i) => ({ platform: 'lever' as const, slug: `s${i}`, company: 'C' }));
+    const result = await runBoards(boards, { ...options(hanging), budgetMs: 20 });
+    expect(result.writable).toBe(false);
+    expect(result.failures.map((f) => f.error)).toEqual(boards.map(() => 'timeout'));
+    expect(calls).toBe(boards.length);
   });
 
   it('fails when the current thread does not load', async () => {

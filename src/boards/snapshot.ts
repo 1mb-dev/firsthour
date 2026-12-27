@@ -1,10 +1,13 @@
 import { isRecord, str } from '../http.ts';
 import { select } from '../select.ts';
-import { SourceError, type Candidate, type Item } from '../types.ts';
+import { SourceError, type Item } from '../types.ts';
 import { parseBoard } from './ats.ts';
 import type { Board } from './discover.ts';
 
 export const SNAPSHOT_KEY = 'boards:latest';
+/** Limits on one run, under select's CAP. Live on 2026-12-27: at most 12 rows from a board, 37 in all. */
+export const ROWS_PER_BOARD = 25;
+export const ROWS_MAX = 150;
 
 export interface Snapshot {
   generated: string;
@@ -21,7 +24,7 @@ export interface BoardFailure {
 export interface SnapshotRun {
   snapshot: Snapshot;
   failures: BoardFailure[];
-  /** False when under half the boards answered: keep the previous snapshot instead. */
+  /** False when no board answered, or under half of those that exist: keep the previous snapshot instead. */
   writable: boolean;
 }
 
@@ -45,9 +48,9 @@ export async function buildSnapshot(
   concurrency = 6,
 ): Promise<SnapshotRun> {
   const failures: BoardFailure[] = [];
-  const perBoard = await mapLimit(boards, concurrency, async (board): Promise<Candidate[]> => {
+  const perBoard = await mapLimit(boards, concurrency, async (board): Promise<Item[]> => {
     try {
-      return parseBoard(board, await fetchBoard(board));
+      return select(parseBoard(board, await fetchBoard(board)), now).slice(0, ROWS_PER_BOARD);
     } catch (error) {
       // A non-SourceError is a bug in a parser, not an upstream outage: log it and say so.
       if (!(error instanceof SourceError)) console.error(`${board.platform}:${board.slug}`, error);
@@ -56,15 +59,18 @@ export async function buildSnapshot(
     }
   });
   const boardsOk = boards.length - failures.length;
+  const existing = boards.length - failures.filter((f) => f.error === '404').length;
+  // Sorted, not selected again: titles are cut by now, and a second pass through the gates would drop rows.
+  const items = perBoard.flat().sort((a, b) => Date.parse(b.posted_at) - Date.parse(a.posted_at)).slice(0, ROWS_MAX);
   return {
     snapshot: {
       generated: now.toISOString(),
       boards_total: boards.length,
       boards_ok: boardsOk,
-      items: select(perBoard.flat(), now),
+      items,
     },
     failures,
-    writable: boards.length > 0 && boardsOk >= boards.length / 2,
+    writable: boardsOk > 0 && boardsOk >= existing / 2,
   };
 }
 
