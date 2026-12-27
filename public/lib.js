@@ -116,13 +116,14 @@ export function loadSeen(storage, now = Date.now()) {
     const raw = storage?.getItem(SEEN_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed?.ids) || typeof parsed.at !== 'string') return null;
+    const dated = (/** @type {unknown} */ at) => typeof at === 'string' && Number.isFinite(Date.parse(at));
+    if (!Array.isArray(parsed?.ids) || !dated(parsed.at)) return null;
     const strings = (/** @type {unknown[]} */ list) => new Set(/** @type {string[]} */ (list.filter((id) => typeof id === 'string')));
     const ids = strings(parsed.ids);
     // A record from before `read` existed: count everything it listed as read, so nothing jumps back to full ink.
     const read = Array.isArray(parsed.read) ? strings(parsed.read) : new Set(ids);
     const { base } = parsed;
-    if (now - Date.parse(parsed.at) < VISIT_GAP_MS && Array.isArray(base?.ids) && typeof base.at === 'string') return { ids: strings(base.ids), read, at: base.at };
+    if (now - Date.parse(parsed.at) < VISIT_GAP_MS && Array.isArray(base?.ids) && dated(base.at)) return { ids: strings(base.ids), read, at: base.at };
     return { ids, read, at: parsed.at };
   } catch {
     return null;
@@ -203,7 +204,7 @@ export function isNew(item, seen) {
   return seen !== null && !seen.ids.has(item.id);
 }
 
-/** On screen during an earlier visit. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
+/** On screen during an earlier visit, or before a reload. A first visit has read nothing. @param {Item} item @param {Seen | null} seen */
 export function isRead(item, seen) {
   return seen !== null && seen.read.has(item.id);
 }

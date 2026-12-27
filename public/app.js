@@ -31,8 +31,12 @@ let seen = loadSeen(storage());
 let left = null;
 /** @type {Posts | null} */
 let posts = null;
+/** Ids in the list now, after the filter. @type {string[]} */
+let shown = [];
 /** Ids listed at any time during this visit. @type {Set<string>} */
 const everShown = new Set();
+/** @type {ReturnType<typeof setTimeout> | undefined} */
+let settled;
 let loading = false;
 /** The running load is a background one the reader has not asked for: a failure keeps the page as it is. */
 let quiet = false;
@@ -113,8 +117,7 @@ function renderList() {
   const now = Date.now();
   const filter = parseFilter(input.value);
   const visible = posts.items.filter((item) => matches(item, filter));
-  // A first visit counts what its filter hid, too: none of it is new later.
-  for (const item of seen ? visible : posts.items) everShown.add(item.id);
+  shown = visible.map((item) => item.id);
 
   const fresh = visible.filter((item) => isNew(item, seen)).length;
   const line = el('p', {}, [
@@ -195,6 +198,7 @@ async function load(background = false) {
     const body = /** @type {Posts} */ (await response.json());
     const next = accept(posts, body, quiet, document.visibilityState === 'hidden');
     if (!next) return;
+    remember();
     posts = next;
     failed = false;
     render();
@@ -225,10 +229,19 @@ function onFilter() {
   else url.searchParams.delete('q');
   history.replaceState(null, '', url);
   renderList();
+  // Not on each key: a filter emptied to type another shows every row for a moment.
+  clearTimeout(settled);
+  settled = setTimeout(remember, 1000);
+}
+
+/** A first visit counts what its filter hid, too: none of it is new later. */
+function remember() {
+  for (const id of seen ? shown : posts?.items.map((item) => item.id) ?? []) everShown.add(id);
 }
 
 function markSeen() {
   if (!posts) return;
+  remember();
   const at = new Date();
   const next = nextSeen(seen, posts.items.map((item) => item.id), everShown, viewed);
   saveSeen(storage(), next, at, seen);
@@ -265,7 +278,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') markSeen();
   else comeBack();
 });
-window.addEventListener('pagehide', markSeen);
+window.addEventListener('pagehide', () => {
+  // A hidden tab was recorded when it was hidden. Closing it, maybe days later, is not a visit.
+  if (document.visibilityState !== 'hidden') markSeen();
+});
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) comeBack();
 });

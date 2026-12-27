@@ -55,7 +55,7 @@ A row opens its posting in a new tab, so the list keeps its ticks, scroll and fi
 | Row | Means |
 |---|---|
 | signal tick, signal age | **new**: arrived since your last visit (it was not listed then) |
-| full ink | not read yet: never on screen in an earlier visit |
+| full ink | not read yet: never on screen in an earlier visit, or before a reload |
 | `--ink-2` | read |
 
 - A row is read once most of it has been on screen (IntersectionObserver, 60 %). Rows you never scrolled to keep full ink, though they lose the tick once they have been listed.

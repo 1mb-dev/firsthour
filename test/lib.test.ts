@@ -155,6 +155,7 @@ describe('new since last visit', () => {
   it('treats corrupt or throwing storage as a first visit', () => {
     expect(loadSeen(memory('{nope'))).toBeNull();
     expect(loadSeen(memory(JSON.stringify({ ids: 'a' })))).toBeNull();
+    expect(loadSeen(memory(JSON.stringify({ ids: ['a'], at: 'junk' })))).toBeNull();
     expect(loadSeen({ getItem: () => { throw new Error('denied'); } })).toBeNull();
     expect(loadSeen(undefined)).toBeNull();
   });
@@ -207,9 +208,9 @@ describe('new since last visit', () => {
       expect([isNew(item('a', 0), seen), isNew(item('b', 0), seen)]).toEqual([false, true]);
     });
 
-    it('ignores a damaged starting point', () => {
-      const seen = loadSeen(memory(JSON.stringify({ ids: ['a'], read: [], at: ago(MIN), base: { ids: 'a' } })), NOW);
-      expect(isNew(item('a', 0), seen)).toBe(false);
+    it.each([{ ids: 'x', at: ago(MIN) }, { ids: ['x'] }, { ids: ['x'], at: 'junk' }])('ignores a damaged starting point: %o', (base) => {
+      const seen = loadSeen(memory(JSON.stringify({ ids: ['a'], read: [], at: ago(MIN), base })), NOW);
+      expect([isNew(item('a', 0), seen), seen?.at]).toEqual([false, ago(MIN)]);
     });
   });
 
