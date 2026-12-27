@@ -46,8 +46,9 @@ export function group(items, now) {
 
 /** @param {string} q @returns {Filter} */
 export function parseFilter(q) {
+  // A space is enough before a sign, but "utc -5" is one term. A sign at the end is a term still being typed.
   const terms = q
-    .split(/,|\s+(?=[-+]\S)/)
+    .split(/,|\s+(?=[-+](?:[^\s\d]|\s*$))/)
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
   const signed = (/** @type {string} */ sign) => terms.filter((t) => t.startsWith(sign)).map((t) => t.slice(1).trim()).filter(Boolean);

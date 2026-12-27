@@ -48,6 +48,9 @@ describe('filter', () => {
     ['go +senior -onsite', { include: ['go'], require: ['senior'], exclude: ['onsite'] }],
     ['+united states -new york', { include: [], require: ['united states'], exclude: ['new york'] }],
     ['engineer - backend, full-stack, c++', { include: ['engineer - backend', 'full-stack', 'c++'], require: [], exclude: [] }],
+    ['utc -5, utc +2', { include: ['utc -5', 'utc +2'], require: [], exclude: [] }],
+    ['engineer -', { include: ['engineer'], require: [], exclude: [] }],
+    ['engineer +', { include: ['engineer'], require: [], exclude: [] }],
   ])('starts a new term at a + or - that follows a space: %s', (q, expected) => {
     expect(parseFilter(q)).toEqual(expected);
   });
