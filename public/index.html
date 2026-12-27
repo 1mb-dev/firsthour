@@ -24,11 +24,14 @@
         <button type="button" data-theme-choice="dark">dark</button>
       </nav>
     </header>
-    <p id="status" class="status" aria-live="polite"></p>
+    <div class="status">
+      <p id="updated"></p>
+      <p id="status" class="sources" aria-live="polite"></p>
+    </div>
     <main>
       <div class="controls">
         <label for="q" class="visually-hidden">Filter</label>
-        <input id="q" type="search" placeholder="Filter: go, backend, -onsite" autocomplete="off" spellcheck="false" />
+        <input id="q" type="search" placeholder="Filter: go, +senior, -onsite" autocomplete="off" spellcheck="false" />
         <p id="count" class="count" aria-live="polite"></p>
       </div>
       <div id="notice"></div>
