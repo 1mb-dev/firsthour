@@ -8,16 +8,17 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
 - The filter treats US and United States, UK and United Kingdom, EU and European Union, and UAE and United Arab Emirates as the same
-- A board's role in several places is one row, with a link for each
-- The filter takes `+term` for words a row must have, and a space is enough before `+` or `-`
+- Snapshot runs start one another about every 2 hours; the GitHub schedule is the backup
 - An open tab refreshes when you come back to it, and every five minutes while visible
+- The filter takes `+term` for words a row must have, and a space is enough before `+` or `-`
+- A board's role in several places is one row, with a link for each
 
 ### Fixed
 
-- A slow or failed Hacker News lookup gets more time, then keeps the last good rows on the page
 - Typing in the filter no longer rebuilds the status line
-- New and read marks survive source outages and page reloads
+- A slow or failed Hacker News lookup gets more time, then keeps the last good rows on the page
 - The status line says when a refresh failed or a source is incomplete, and dates older lists
+- New and read marks survive source outages and page reloads
 
 ## [0.1.0] - 2026-10-11
 

@@ -2,7 +2,7 @@ import { parseSnapshot, SNAPSHOT_KEY } from '../boards/snapshot.ts';
 import { SourceError, type Adapter } from '../types.ts';
 
 const HOUR = 60 * 60 * 1000;
-/** Scheduled snapshots (snapshots.yml) must land more often than this, GitHub's skips and delays included. */
+/** Past this a snapshot reads as stale. Runs aim for every 2h (chain.yml); GitHub's own schedule has left gaps of 22h. */
 export const STALE_AFTER_MS = 9 * HOUR;
 export const DROP_AFTER_MS = 24 * HOUR;
 
