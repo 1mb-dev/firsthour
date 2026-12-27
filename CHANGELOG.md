@@ -9,6 +9,11 @@ All notable changes to this project are documented here. Format follows [Keep a 
 - CI also runs on main daily and on manual dispatch, and tests Node 22 and 24
 - The filter treats US and United States, UK and United Kingdom, EU and European Union, and UAE and United Arab Emirates as the same
 - Snapshot runs start one another about every 2 hours; the GitHub schedule is the backup
+- An open tab refreshes when you come back to it, and every five minutes while visible
+
+### Fixed
+
+- Typing in the filter no longer rebuilds the status line
 
 ## [0.1.0] - 2026-10-11
 
