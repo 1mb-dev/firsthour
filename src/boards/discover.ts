@@ -49,6 +49,8 @@ function companyOf(line: string): string {
 
 /** Letters of any script count as part of a word. */
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
+/** Words with ordinary punctuation between them. */
+const NAME = /^[\p{L}\p{N}\p{M}\x20-\x7e’]+$/u;
 
 function plain(text: string): string {
   return text.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -66,7 +68,9 @@ function fittingName(company: string, slug: string): string | null {
   for (const [i, { 0: word, index }] of words.entries()) {
     spelled += plain(word);
     const fits = spelled === address || (i === words.length - 1 && address.startsWith(spelled));
-    if (spelled && fits) return company.slice(words[0]!.index, index + word.length);
+    if (!spelled || !fits) continue;
+    const shown = company.slice(words[0]!.index, index + word.length);
+    return NAME.test(shown) ? shown : null;
   }
   return null;
 }

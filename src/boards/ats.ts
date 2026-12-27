@@ -32,7 +32,8 @@ export function jobUrl(platform: Platform, slug: string, id: string): string | n
 interface Job {
   id: string;
   title: string;
-  location: string;
+  /** Where the job is, as the row shows it. */
+  place: string;
   posted_at: string;
   remote: boolean | undefined;
   body: string;
@@ -40,6 +41,13 @@ interface Job {
 
 function validTime(s: string | undefined): s is string {
   return s !== undefined && Number.isFinite(Date.parse(s));
+}
+
+/** The ATS says remote but the location only names a place ("New York"): say so, or the row reads as onsite. */
+function placeLabel(location: string, remote: boolean | undefined): string {
+  const place = location.trim();
+  if (remote !== true || /\bremote\b/i.test(place)) return place;
+  return place ? `Remote (${place})` : 'Remote';
 }
 
 // Posted time is the publish time only. `updated_at` resets on any edit and would fake freshness.
@@ -56,7 +64,7 @@ function ashbyJobs(json: unknown): Job[] {
     // workplaceType wins when present: Ashby sets isRemote on hybrid roles too.
     const workplace = str(j.workplaceType);
     const remote = workplace ? workplace === 'Remote' : typeof j.isRemote === 'boolean' ? j.isRemote : undefined;
-    jobs.push({ id, title, location: str(j.location) ?? '', posted_at: posted, remote, body: str(j.descriptionPlain) ?? '' });
+    jobs.push({ id, title, place: placeLabel(str(j.location) ?? '', remote), posted_at: posted, remote, body: str(j.descriptionPlain) ?? '' });
   }
   return jobs;
 }
@@ -72,7 +80,7 @@ function greenhouseJobs(json: unknown): Job[] {
     if (!id || !title || !validTime(posted)) continue;
     const location = isRecord(j.location) ? (str(j.location.name) ?? '') : '';
     // No structured remote field: the job's own title and location decide.
-    jobs.push({ id, title, location, posted_at: posted, remote: textRemote(`${title} | ${location}`), body: '' });
+    jobs.push({ id, title, place: location.trim(), posted_at: posted, remote: textRemote(`${title} | ${location}`), body: '' });
   }
   return jobs;
 }
@@ -90,7 +98,7 @@ function leverJobs(json: unknown): Job[] {
     jobs.push({
       id,
       title,
-      location,
+      place: placeLabel(location, remote),
       posted_at: new Date(j.createdAt).toISOString(),
       remote,
       body: str(j.descriptionPlain) ?? '',
@@ -105,13 +113,6 @@ const PARSERS: Record<Platform, (json: unknown) => Job[]> = {
   lever: leverJobs,
 };
 
-/** The ATS says remote but the location only names a place ("New York"): say so, or the row reads as onsite. */
-function placeLabel(job: Job): string {
-  const location = job.location.trim();
-  if (job.remote !== true || /\bremote\b/i.test(location)) return location;
-  return location ? `Remote (${location})` : 'Remote';
-}
-
 export function parseBoard(board: Board, json: unknown): Candidate[] {
   const posts: Candidate[] = [];
   for (const job of PARSERS[board.platform](json)) {
@@ -121,7 +122,7 @@ export function parseBoard(board: Board, json: unknown): Candidate[] {
       id: `boards:${board.platform}:${board.slug}:${job.id}`,
       source: 'boards',
       where: `${board.company} careers`,
-      title: [board.company, job.title.trim(), placeLabel(job)].filter(Boolean).join(' | '),
+      title: [board.company, job.title.trim(), job.place].filter(Boolean).join(' | '),
       posted_at: job.posted_at,
       url,
       body: job.body,

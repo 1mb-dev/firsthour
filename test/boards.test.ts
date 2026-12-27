@@ -79,6 +79,9 @@ describe('discovery', () => {
     ['***', 'acme'],
     ['日本', 'acme'],
     ['日本 Acme', 'acme'],
+    ['Acme ⓢⓣⓤ Health', 'acme-health'],
+    ['Acme 🅂🅃 Health', 'acme-health'],
+    ['Acme \u202eHealth', 'acme-health'],
   ])('shows the address when the name %s does not fit %s', (name, slug) => {
     expect(discover([posting(1, name, [slug])])).toEqual([{ platform: 'lever', slug, company: slug }]);
   });
@@ -187,6 +190,8 @@ describe('ATS parsers', () => {
     expect(posts.map((p) => p.remote)).toEqual([true, false]);
     const named = parseBoard({ platform: 'greenhouse', slug: 'remote-people', company: 'remote-people' }, json);
     expect(named.map((p) => p.remote)).toEqual([true, false]);
+    const sensing = { jobs: [{ id: 3, title: 'Remote Sensing Engineer', location: { name: 'Boston, MA' }, first_published: minutesAgo(60) }] };
+    expect(parseBoard(board('greenhouse'), sensing)[0]?.title).toBe(`${board('greenhouse').company} | Remote Sensing Engineer | Boston, MA`);
     expect(posts[0]?.title).toBe(`${board('greenhouse').company} | Senior Backend Engineer | Remote-US`);
     expect(posts.map((p) => p.id)).toEqual([`boards:greenhouse:${board('greenhouse').slug}:1`, `boards:greenhouse:${board('greenhouse').slug}:2`]);
   });
